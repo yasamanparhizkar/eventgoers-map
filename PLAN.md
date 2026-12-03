@@ -186,6 +186,23 @@ Known limitations:
 - Tiles: Protomaps PMTiles on R2 (free egress), or a free-tier tile provider. Do **not** hotlink public OSM tile servers at this traffic level.
 - Works without the Telegram SDK in a normal browser, as a fallback.
 
+### 6.1 Support button ("Buy me a coffee")
+
+Supporters can tip the maintainer through the Ko-fi page at `https://ko-fi.com/yasamanp`.
+
+- A small "Support this map ☕" button sits in the Mini App header or footer.
+- On tap, the app calls `Telegram.WebApp.openLink(url)` so the page opens in the system browser. Don't use a plain `<a target="_blank">`, because Telegram handles external links differently inside Mini Apps.
+- The URL is a static config value (`SUPPORT_URL = "https://ko-fi.com/yasamanp"`) in the Mini App build, not a secret. Changing it means redeploying the Pages site.
+- No bot, Worker, or database changes are needed. Payments, receipts, and payouts are handled by the external platform.
+- Fallback: if `window.Telegram?.WebApp` is missing (plain browser), open the link with `window.open(url, "_blank", "noopener")`.
+- Show the button only in the Mini App footer, not over the map, so it doesn't block markers.
+- Track clicks only if needed, and only with an anonymous counter. Don't record user identities.
+
+Open decisions for this feature:
+- Final button wording and placement.
+
+Upgrade path: in-app payments with Telegram Stars (`createInvoiceLink` with `XTR`, `openInvoice`, and `pre_checkout_query` handling in the ingest Worker). Only pursue this if supporters should pay without leaving Telegram. See the decisions log.
+
 ## 7. Hosting and cost
 
 | Item | Service | Expected cost |
@@ -253,6 +270,7 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 - Mini App with MapLibre map, markers, popups.
 - Bot "Open map" button.
 - Polling at 25 s.
+- Support button linking to the external tip page (section 6.1).
 
 **Milestone 3 — Reliability**
 - Expiry cron.
@@ -288,3 +306,4 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 | Hosting | Cloudflare Workers, D1, Pages | Free/cheap, edge-fast, one vendor |
 | Language | TypeScript | Workers and WebApp SDK both native |
 | Live updates | Polling (v1), WebSocket later | Simple first; upgrade if needed |
+| Tipping | Ko-fi page via `openLink` (v1) | No backend or payment code; Stars is a later upgrade |
