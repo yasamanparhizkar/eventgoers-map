@@ -231,7 +231,7 @@ Known limitations:
 - **Online icon:** a button in the map's **top-left corner**. Tapping it opens the side panel with all **active online events**, sorted by start time. The icon shows a count badge. Its color follows the same rule as markers (blue if any online event is `open` or `unknown`, grey otherwise).
 
 **Side panel entries**
-- Each entry shows **only the event name**, on one line. Long names are cut off with an ellipsis ("...") so the list stays uncluttered.
+- Each entry shows **only the event name**. Long names wrap onto multiple lines instead of being cut off, so the full name is always visible.
 - Start and end time, venue, registration status, platform, and source link are stored in the database (see 4) but are **not** shown in the side panel.
 - Tapping the event **name** opens `message_url` (the latest Telegram message for the event) with `Telegram.WebApp.openTelegramLink()`.
 - Hybrid events appear under the marker and under the online icon.
@@ -379,7 +379,7 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 | Live updates | Polling (v1), WebSocket later | Simple first; upgrade if needed |
 | Tipping | Ko-fi page via `openLink` (v1) | No backend or payment code; Stars is a later upgrade |
 | UI layout | Map plus side panel; no separate list view | Marker and online-icon taps both fill the same panel |
-| Side panel entries | Event name only, truncated with "..."; other fields stored in the DB | Keeps the UI uncluttered while keeping the data for admin and later use |
+| Side panel entries | Event name only, wrapped onto multiple lines; other fields stored in the DB | Keeps the UI uncluttered and the full name readable |
 | Narrow screens | Side panel becomes a bottom sheet with the same content | Keeps one layout on phones |
 | Marker colors | Grey only if every event at the location is waitlisted or closed; otherwise blue | A location stays joinable while any event there is open; unknown counts as open |
 | Default event duration | 1 day when no end time | Owner's choice |
