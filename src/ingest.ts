@@ -1,0 +1,167 @@
+import { geocode } from "./geocode.ts";
+import { parseEvent } from "./parse.ts";
+import { deleteEvents, enforceRetention } from "./retention.ts";
+import { extractUrls, type TgMessage } from "./telegram.ts";
+import type { Env } from "./types.ts";
+import { fetchPage, isTransient, normalizeUrl, type FetchOutcome } from "./web.ts";
+import { nowSec, sleep } from "./util.ts";
+
+// Runs the ingestion pipeline for one group message (new or edited).
+export async function processMessage(env: Env, msg: TgMessage, edited: boolean): Promise<void> {
+  const urls = extractUrls(msg);
+  if (urls.length === 0 && !edited) return;
+
+  const robots = new Map<string, string[]>();
+  const linked = new Set<number>();
+  for (const raw of urls) {
+    const id = await ingestUrl(env, raw, msg, edited, robots);
+    if (id !== null) linked.add(id);
+  }
+
+  // On edit, drop links from this message to events it no longer mentions.
+  if (edited) await pruneLinks(env, msg.message_id, linked);
+  await deleteOrphanEvents(env);
+  await enforceRetention(env);
+}
+
+async function fetchWithRetry(raw: string, robots: Map<string, string[]>): Promise<FetchOutcome> {
+  let outcome = await fetchPage(raw, robots);
+  for (let attempt = 2; attempt <= 3; attempt++) {
+    if (!("error" in outcome) || !isTransient(outcome.error)) break;
+    await sleep(1_000 * 2 ** (attempt - 1));
+    outcome = await fetchPage(raw, robots);
+  }
+  return outcome;
+}
+
+async function ingestUrl(
+  env: Env,
+  raw: string,
+  msg: TgMessage,
+  edited: boolean,
+  robots: Map<string, string[]>,
+): Promise<number | null> {
+  const key = normalizeUrl(raw)?.toString();
+  if (!key) return null;
+
+  const outcome = await fetchWithRetry(raw, robots);
+  if ("error" in outcome) {
+    await recordStatus(env, key, null, outcome.error);
+    // A transient failure keeps the existing link, so a network blip never removes an event.
+    return isTransient(outcome.error) ? await eventIdBySource(env, key) : null;
+  }
+
+  const page = outcome;
+  const existing = await eventIdBySource(env, page.url);
+  const prior = await env.DB.prepare("SELECT content_hash FROM processed_urls WHERE url = ?")
+    .bind(page.url)
+    .first<{ content_hash: string | null }>();
+  if (existing !== null && !edited && prior?.content_hash === page.hash) {
+    await linkMessage(env, existing, msg);
+    return existing;
+  }
+
+  const parsed = parseEvent(page.html, env.DEFAULT_TIMEZONE);
+  if ("problem" in parsed) {
+    await recordStatus(env, page.url, page.hash, parsed.problem);
+    return null;
+  }
+  const event = parsed.event;
+
+  let lat: number | null = null;
+  let lng: number | null = null;
+  if (event.geocodeQuery) {
+    const geo = await geocode(env, event.geocodeQuery);
+    if (geo) {
+      lat = geo.lat;
+      lng = geo.lng;
+    }
+  }
+  if (lat === null && !event.isOnline) {
+    await recordStatus(env, page.url, page.hash, "no_location");
+    return null;
+  }
+
+  const now = nowSec();
+  const isActive = event.endAt > now && (lat !== null || event.isOnline) ? 1 : 0;
+  await env.DB.prepare(
+    `INSERT INTO events (source_url, title, description, start_at, end_at, venue_text, lat, lng, timezone,
+                         registration_status, is_online, online_platform, is_active, extracted_by,
+                         refreshed_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(source_url) DO UPDATE SET
+       title = excluded.title, description = excluded.description,
+       start_at = excluded.start_at, end_at = excluded.end_at,
+       venue_text = excluded.venue_text, lat = excluded.lat, lng = excluded.lng,
+       timezone = excluded.timezone, registration_status = excluded.registration_status,
+       is_online = excluded.is_online, online_platform = excluded.online_platform,
+       is_active = excluded.is_active, extracted_by = excluded.extracted_by,
+       refreshed_at = excluded.refreshed_at, updated_at = excluded.updated_at`,
+  )
+    .bind(
+      page.url,
+      event.title ?? page.url,
+      event.description,
+      event.startAt,
+      event.endAt,
+      event.venueText,
+      lat,
+      lng,
+      env.DEFAULT_TIMEZONE,
+      event.registration,
+      event.isOnline ? 1 : 0,
+      event.onlinePlatform,
+      isActive,
+      event.extractedBy,
+      now,
+      now,
+      now,
+    )
+    .run();
+
+  await recordStatus(env, page.url, page.hash, "ok");
+  const id = await eventIdBySource(env, page.url);
+  if (id !== null) await linkMessage(env, id, msg);
+  return id;
+}
+
+async function recordStatus(env: Env, url: string, hash: string | null, status: string): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO processed_urls (url, content_hash, status, checked_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(url) DO UPDATE SET content_hash = excluded.content_hash,
+       status = excluded.status, checked_at = excluded.checked_at`,
+  )
+    .bind(url, hash, status, nowSec())
+    .run();
+}
+
+async function eventIdBySource(env: Env, url: string): Promise<number | null> {
+  const row = await env.DB.prepare("SELECT id FROM events WHERE source_url = ?").bind(url).first<{ id: number }>();
+  return row?.id ?? null;
+}
+
+async function linkMessage(env: Env, eventId: number, msg: TgMessage): Promise<void> {
+  await env.DB.prepare("INSERT OR IGNORE INTO event_messages (event_id, chat_message_id, posted_at) VALUES (?, ?, ?)")
+    .bind(eventId, msg.message_id, msg.date)
+    .run();
+}
+
+async function pruneLinks(env: Env, messageId: number, keep: Set<number>): Promise<void> {
+  const rows = await env.DB.prepare("SELECT event_id FROM event_messages WHERE chat_message_id = ?")
+    .bind(messageId)
+    .all<{ event_id: number }>();
+  for (const r of rows.results) {
+    if (!keep.has(r.event_id)) {
+      await env.DB.prepare("DELETE FROM event_messages WHERE chat_message_id = ? AND event_id = ?")
+        .bind(messageId, r.event_id)
+        .run();
+    }
+  }
+}
+
+async function deleteOrphanEvents(env: Env): Promise<void> {
+  const orphans = await env.DB.prepare(
+    "SELECT id, source_url FROM events WHERE id NOT IN (SELECT event_id FROM event_messages)",
+  ).all<{ id: number; source_url: string }>();
+  await deleteEvents(env, orphans.results);
+}

@@ -1,0 +1,66 @@
+import type { Env } from "./types.ts";
+
+export interface TgEntity {
+  type: string;
+  offset: number;
+  length: number;
+  url?: string;
+}
+
+export interface TgMessage {
+  message_id: number;
+  date: number; // unix seconds
+  chat: { id: number };
+  text?: string;
+  caption?: string;
+  entities?: TgEntity[];
+  caption_entities?: TgEntity[];
+}
+
+export interface TgUpdate {
+  message?: TgMessage;
+  edited_message?: TgMessage;
+}
+
+// Telegram entity offsets are UTF-16 code units, the same as JS string indexes.
+export function extractUrls(msg: TgMessage): string[] {
+  const found: string[] = [];
+  const sources: Array<[string | undefined, TgEntity[] | undefined]> = [
+    [msg.text, msg.entities],
+    [msg.caption, msg.caption_entities],
+  ];
+  for (const [text, entities] of sources) {
+    for (const e of entities ?? []) {
+      if (e.type === "url" && text) found.push(text.slice(e.offset, e.offset + e.length));
+      else if (e.type === "text_link" && e.url) found.push(e.url);
+    }
+  }
+  return [...new Set(found)];
+}
+
+export async function callTelegram<T>(
+  env: Env,
+  method: string,
+  body: Record<string, unknown>,
+): Promise<T> {
+  const res = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = (await res.json()) as { ok: boolean; result?: T; description?: string };
+  if (!data.ok) throw new Error(`${method} failed: ${data.description ?? res.status}`);
+  return data.result as T;
+}
+
+// Sends a private message to the group owner. The owner must have started the bot once.
+export async function notifyOwner(env: Env, text: string): Promise<void> {
+  const admins = await callTelegram<Array<{ status: string; user: { id: number } }>>(
+    env,
+    "getChatAdministrators",
+    { chat_id: env.GROUP_CHAT_ID },
+  );
+  const owner = admins.find((a) => a.status === "creator");
+  if (!owner) throw new Error("group owner not found");
+  await callTelegram(env, "sendMessage", { chat_id: owner.user.id, text });
+}

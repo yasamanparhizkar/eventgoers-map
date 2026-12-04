@@ -1,22 +1,41 @@
-// Placeholder entry point. The webhook, API, and cron handlers are added in Milestone 1 and 2.
+import { processMessage } from "./ingest.ts";
+import { extractUrls, type TgUpdate } from "./telegram.ts";
+import type { Env } from "./types.ts";
+import { safeEqual } from "./util.ts";
 
-export interface Env {
-  DB: D1Database;
-  R2: R2Bucket;
-  ASSETS: Fetcher;
-  BOT_TOKEN: string;
-  WEBHOOK_SECRET: string;
-  GROUP_CHAT_ID: string;
-  NOMINATIM_CONTACT: string;
-  REPORT_HASH_SALT: string;
+async function handleWebhook(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const token = request.headers.get("X-Telegram-Bot-Api-Secret-Token") ?? "";
+  if (!safeEqual(token, env.WEBHOOK_SECRET)) return new Response("Unauthorized", { status: 401 });
+
+  let update: TgUpdate;
+  try {
+    update = (await request.json()) as TgUpdate;
+  } catch {
+    return new Response("Bad request", { status: 400 });
+  }
+
+  const edited = update.edited_message !== undefined;
+  const msg = update.edited_message ?? update.message;
+  // Only the configured group is processed. Anything else is acknowledged and ignored.
+  if (!msg || String(msg.chat.id) !== env.GROUP_CHAT_ID) return new Response("ignored");
+
+  // Respond right away; the pipeline runs after the response is sent.
+  ctx.waitUntil(
+    processMessage(env, msg, edited).catch((err) => console.error("ingest failed", extractUrls(msg), err)),
+  );
+  return new Response("ok");
 }
 
 export default {
-  async fetch(_request: Request, _env: Env): Promise<Response> {
-    return new Response("Not implemented yet", { status: 404 });
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(request.url);
+    if (request.method === "POST" && url.pathname === "/telegram/webhook") {
+      return handleWebhook(request, env, ctx);
+    }
+    return new Response("Not found", { status: 404 });
   },
 
-  async scheduled(_event: ScheduledController, _env: Env): Promise<void> {
-    // Expiry and registration refresh are added in Milestone 3.
+  async scheduled(_controller: ScheduledController, _env: Env): Promise<void> {
+    // Expiry and registration refresh arrive in Milestone 3.
   },
-};
+} satisfies ExportedHandler<Env>;
