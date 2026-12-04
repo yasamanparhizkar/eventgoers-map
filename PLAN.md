@@ -199,6 +199,7 @@ Notes:
 - `source_url` is unique, so one page = one event. A repost of the same link adds a row to `event_messages` and does not create a second event.
 - `event_messages` lets an event link to the Telegram message that last mentioned it. Links use the group's message ids, so deleted messages are the only ones that can break (see 5).
 - `reports` stores no Telegram user ids, only a salted hash used to block duplicate reports.
+- The `events` table keeps all event details (title, start/end time, venue, registration status, platform, source link) even though the UI shows only the title. The extra fields are kept for admin tools (`/fix`, `/reports`) and for later features.
 
 ## 5. Telegram setup
 
@@ -230,10 +231,10 @@ Known limitations:
 - **Online icon:** a button in the map's **top-left corner**. Tapping it opens the side panel with all **active online events**, sorted by start time. The icon shows a count badge. Its color follows the same rule as markers (blue if any online event is `open` or `unknown`, grey otherwise).
 
 **Side panel entries**
-- Each event shows: name, start and end time (in the venue's timezone), venue (or the platform icon and name for online events), and a registration label ("Registration open" / "Waitlist" / "Registration closed" / "Registration status unknown").
+- Each entry shows **only the event name**, on one line. Long names are cut off with an ellipsis ("...") so the list stays uncluttered.
+- Start and end time, venue, registration status, platform, and source link are stored in the database (see 4) but are **not** shown in the side panel.
 - Tapping the event **name** opens `message_url` (the latest Telegram message for the event) with `Telegram.WebApp.openTelegramLink()`.
-- Each entry also links to the original event page.
-- Hybrid events appear under the marker and under the online icon. Their entries include the online link.
+- Hybrid events appear under the marker and under the online icon.
 - **Reporting an issue:** long-press (about 1.5 s, configurable) on an event name to open a "Report an issue" action. Confirming sends `POST /api/events/:id/report`. A short "Thanks, reported" confirmation is shown. On desktop browsers, the `contextmenu` event opens the same action. No reason is asked in v1.
 
 **General**
@@ -378,6 +379,8 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 | Live updates | Polling (v1), WebSocket later | Simple first; upgrade if needed |
 | Tipping | Ko-fi page via `openLink` (v1) | No backend or payment code; Stars is a later upgrade |
 | UI layout | Map plus side panel; no separate list view | Marker and online-icon taps both fill the same panel |
+| Side panel entries | Event name only, truncated with "..."; other fields stored in the DB | Keeps the UI uncluttered while keeping the data for admin and later use |
+| Narrow screens | Side panel becomes a bottom sheet with the same content | Keeps one layout on phones |
 | Marker colors | Grey only if every event at the location is waitlisted or closed; otherwise blue | A location stays joinable while any event there is open; unknown counts as open |
 | Default event duration | 1 day when no end time | Owner's choice |
 | Online events | Listed under a top-left icon in the side panel; no pin | Online events have no location to pin; hybrid events appear in both places |
