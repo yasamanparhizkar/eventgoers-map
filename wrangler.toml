@@ -1,0 +1,31 @@
+name = "eventgoers-map"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+# Public URL: https://eventgoers-map.<your-subdomain>.workers.dev
+workers_dev = true
+
+# Mini App files are served from ./public.
+# API and webhook paths run the Worker first.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/telegram/*"]
+
+# D1: events, event_messages, reports, geocode_cache, processed_urls
+[[d1_databases]]
+binding = "DB"
+database_name = "eventgoers-db"
+database_id = "6e729433-9393-4698-ade8-6e65c35ed0ad"
+
+# R2: map tiles (PMTiles) and weekly D1 backups
+[[r2_buckets]]
+binding = "R2"
+bucket_name = "eventgoers-bucket"
+
+# Expiry and registration-status refresh, every 10 minutes
+[triggers]
+crons = ["*/10 * * * *"]
+
+# Secrets are not stored here. Set them with `wrangler secret put <NAME>`:
+# BOT_TOKEN, WEBHOOK_SECRET, GROUP_CHAT_ID, NOMINATIM_CONTACT, REPORT_HASH_SALT

@@ -1,0 +1,7 @@
+# env vars
+*.env
+
+# cloudflare wrangler
+.wrangler/
+node_modules/
+.dev.vars
