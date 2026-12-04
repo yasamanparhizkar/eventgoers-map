@@ -2,20 +2,21 @@
 
 ## 1. Overview
 
-Eventgoers Map shows technical events that are shared in a Telegram group, on a live map, inside Telegram.
+Eventgoers Map shows technical events that are shared in a private Telegram group, on a live map, inside Telegram.
 
-Members post event links in the group. The system reads each new message, extracts the event's time and location from the linked page, and — if the event has not yet ended — places it on a map. Users open the map as a Telegram Mini App from a bot button.
+Members post event links in the group. The system reads each new message, extracts the event's time, location, and registration status from the linked page, and — if the event has not yet ended — places it on a map. Online events (no physical location) are listed in a separate panel. Users open the map as a Telegram Mini App from a bot button.
 
 **Goals**
 - Show only *active* events (not yet ended) on a map.
+- Show whether registration is open, so users can see at a glance which events they can still join.
 - Reflect a new group post on the map within seconds.
-- Run at near-zero cost for ~500 users and ~5,000 map views/day.
+- Run at near-zero cost for ~500 users (group has ~450 members) and ~5,000 map views/day.
 - Use no paid LLM or per-call paid APIs for extraction.
 
 **Non-goals (for v1)**
 - User accounts, logins, or personalization.
 - Submitting events through the app (the Telegram group is the only input).
-- Editing events through the app.
+- Editing events through the app (reporting a problem is allowed; see 6).
 - Google MyMaps (no programmatic API; replaced by a custom map).
 
 ## 2. Architecture (Option A: Bot API webhook)
@@ -36,14 +37,16 @@ Members post event links in the group. The system reads each new message, extrac
       ▼
  ┌──────────────────────────────────────────┐
  │ Storage: Cloudflare D1 (SQLite)          │
- │  - events, geocode_cache, processed_urls │
+ │  - events, event_messages, reports,      │
+ │    geocode_cache, processed_urls         │
  └──────────────────────────────────────────┘
       │ reads
       ▼
  ┌──────────────────────────────────────────┐
  │ Cloudflare Worker: API                   │
  │  GET /api/events → active events (JSON)  │
- │  short edge cache (~20–30s)              │
+ │  POST /api/events/:id/report             │
+ │  short edge cache (~20–30s) on GET       │
  └──────────────────────────────────────────┘
       ▲ polls every ~25s
       │
@@ -55,20 +58,21 @@ Members post event links in the group. The system reads each new message, extrac
       ▲ opened via
  Telegram bot ("Open map" Web App button)
 
- Cron Worker (every 10–15 min): mark expired events inactive
+ Cron Worker (every 10–15 min): mark expired events inactive;
+ refresh registration status for upcoming events
 ```
 
 ### Components
 
 | Component | Tech | Responsibility |
 |---|---|---|
-| Ingest worker | TypeScript, Cloudflare Workers | Receives Telegram updates, runs the pipeline |
-| API worker | TypeScript, Cloudflare Workers | Serves active events to the Mini App |
-| Expiry cron | Cloudflare Cron Trigger | Flags events whose end time has passed |
-| Storage | Cloudflare D1 | Events, geocode cache, processed URLs |
-| Mini App | Static HTML/TS, MapLibre GL JS, Telegram WebApp SDK | Renders the map and event list |
+| Ingest worker | TypeScript, Cloudflare Workers | Receives Telegram updates, runs the pipeline, handles admin commands |
+| API worker | TypeScript, Cloudflare Workers | Serves active events and accepts issue reports |
+| Expiry + refresh cron | Cloudflare Cron Trigger | Flags ended events; re-fetches upcoming events to update registration status |
+| Storage | Cloudflare D1 | Events, message links, reports, geocode cache, processed URLs |
+| Mini App | Static HTML/TS, MapLibre GL JS, Telegram WebApp SDK | Renders the map, online panel, and event lists |
 | Hosting | Cloudflare Pages | Serves the Mini App |
-| Bot | Telegram Bot API (BotFather) | Receives group messages, provides the "Open map" button |
+| Bot | Telegram Bot API (BotFather) | Receives group messages, provides the "Open map" button, admin commands |
 
 Language: TypeScript end to end. Workers run JS/TS natively, and the Telegram WebApp SDK is JS.
 
@@ -82,25 +86,39 @@ Language: TypeScript end to end. Workers run JS/TS natively, and the Telegram We
 5. Extract URLs from `text` and `caption` entities (use `entities` with type `url` / `text_link`, not regex alone).
 6. For each URL:
    - Normalize (strip tracking params, resolve redirects up to a limit).
-   - Skip if already in `processed_urls` with the same content hash, unless the message was edited.
+   - Record the link in `event_messages` for this message (see 4), even if the page was already processed.
+   - Skip re-parsing if already in `processed_urls` with the same content hash, unless the message was edited.
    - Fetch the page (timeout, size limit, identifiable User-Agent, respect `robots.txt`).
-   - Parse the event (see 3.2).
-   - Geocode the location (see 3.3).
+   - Parse the event (see 3.2), including registration status and online detection.
+   - If the event has a physical location, geocode it (see 3.3). Online events skip geocoding.
    - Upsert into `events`.
-7. On `edited_message`, re-run the pipeline for that message's URLs and update or remove the event.
+7. On `edited_message`, re-run the pipeline for that message's URLs. Update the event, or delete that message's row in `event_messages` if the URL was removed. If no `event_messages` rows remain, the event is removed.
 
 ### 3.2 Event extraction (no LLM)
 Try sources in order and keep the first confident result per field:
 
-1. **JSON-LD** `schema.org/Event` (`startDate`, `endDate`, `location`, `name`).
+1. **JSON-LD** `schema.org/Event` (`startDate`, `endDate`, `location`, `name`, `offers`, `eventAttendanceMode`).
 2. **Meta tags**: `og:title`, `event:start_time` (where present), `og:description`.
 3. **HTML**: `<time datetime="…">` elements near "date"/"when" labels.
 4. **Text fallback**: `dateparser` / `chrono-node` on visible text near keywords like "date", "when", "location", "venue".
 
 Rules:
 - Store all times in UTC. If a time has no offset, use the venue's timezone (from geocoding) or the group's default timezone.
-- An event has an **end time**. If only a start time exists, assume the event ends at a configurable default duration after it starts (e.g. 6 hours for same-day events, 24 hours for multi-day).
-- If there is no parseable date, or no location, the event is **not** shown. It is logged for review.
+- An event has an **end time**. If only a start time exists, the event ends **1 day** after it starts.
+- If there is no parseable date, the event is **not** shown. It is logged for review.
+- If there is no physical location **and** the event is not online, the event is **not** shown. It is logged for review.
+
+**Registration status** (`registration_status`: `open` | `waitlist` | `closed` | `unknown`), first confident match wins:
+1. JSON-LD `offers.availability`: `InStock` or `LimitedAvailability` → `open`; `SoldOut` → `closed`.
+2. Page text or button labels: "join waitlist", "waitlist" → `waitlist`; "sold out", "registration closed", "registrations are closed" → `closed`; "register", "RSVP", "get tickets" → `open`.
+3. A registration deadline in the past → `closed`.
+4. Otherwise → `unknown`. `unknown` is shown as open (blue), so an uncertain parse never greys out an event.
+
+**Online detection** (`is_online`, `online_platform`):
+- JSON-LD `eventAttendanceMode` is `OnlineEventAttendanceMode` (or `MixedEventAttendanceMode`), or `location` is a `VirtualLocation`.
+- Or the page links to a known platform: Zoom, Google Meet, Microsoft Teams, Webex, etc.
+- `online_platform` is one of `zoom | meet | teams | webex | other`. An online event with no recognised platform uses `other`.
+- **Hybrid events** (physical location and online link): shown on the map and also listed in the online panel, with the online link in the popup.
 
 ### 3.3 Geocoding
 - Provider: Nominatim (OSM), at most 1 request/second, with a descriptive User-Agent.
@@ -109,10 +127,10 @@ Rules:
 - Store `lat`, `lng`, `timezone`, and the matched display name.
 
 ### 3.4 Active logic
-An event is **active** when `now < end_at` and it has valid coordinates. The API returns only active events. The expiry cron sets `is_active = false` after `end_at`.
+An event is **active** when `now < end_at` and (it has valid coordinates **or** `is_online = 1`). The API returns only active events. The expiry cron sets `is_active = false` after `end_at`.
 
 ### 3.5 Serving
-- `GET /api/events` returns active events as GeoJSON-like JSON.
+- `GET /api/events` returns active events as GeoJSON-like JSON. Each event includes: `id`, `title`, `start_at`, `end_at`, `timezone`, `venue_text`, `lat`, `lng`, `registration_status`, `is_online`, `online_platform`, and `message_url` (link to the latest Telegram message for the event; see 6).
 - Edge-cache the response for 20–30 seconds, so the 5,000 daily views mostly hit the cache.
 - The Mini App polls the endpoint every ~25 seconds, and pauses polling when the app is in the background.
 
@@ -120,23 +138,43 @@ An event is **active** when `now < end_at` and it has valid coordinates. The API
 
 ```sql
 CREATE TABLE events (
-  id            INTEGER PRIMARY KEY,
-  source_url    TEXT NOT NULL UNIQUE,
-  message_id    INTEGER NOT NULL,        -- Telegram message that posted it
-  title         TEXT,
-  description   TEXT,
-  start_at      INTEGER,                 -- unix seconds, UTC
-  end_at        INTEGER,                 -- unix seconds, UTC
-  venue_text    TEXT,                    -- raw location string
-  lat           REAL,
-  lng           REAL,
-  timezone      TEXT,
-  is_active     INTEGER NOT NULL DEFAULT 1,
-  extracted_by  TEXT,                    -- 'jsonld' | 'meta' | 'time' | 'text'
-  created_at    INTEGER NOT NULL,
-  updated_at    INTEGER NOT NULL
+  id                 INTEGER PRIMARY KEY,
+  source_url         TEXT NOT NULL UNIQUE,
+  title              TEXT,
+  description        TEXT,
+  start_at           INTEGER,              -- unix seconds, UTC
+  end_at             INTEGER,              -- unix seconds, UTC
+  venue_text         TEXT,                 -- raw location string; NULL for online-only
+  lat                REAL,                 -- NULL for online-only
+  lng                REAL,
+  timezone           TEXT,
+  registration_status TEXT NOT NULL DEFAULT 'unknown',  -- 'open' | 'waitlist' | 'closed' | 'unknown'
+  is_online          INTEGER NOT NULL DEFAULT 0,
+  online_platform    TEXT,                 -- 'zoom' | 'meet' | 'teams' | 'webex' | 'other' | NULL
+  is_active          INTEGER NOT NULL DEFAULT 1,
+  is_hidden          INTEGER NOT NULL DEFAULT 0,  -- set by admin via /hide
+  extracted_by       TEXT,                 -- 'jsonld' | 'meta' | 'time' | 'text'
+  refreshed_at       INTEGER,              -- last time the page was re-fetched
+  created_at         INTEGER NOT NULL,
+  updated_at         INTEGER NOT NULL
 );
 CREATE INDEX events_active ON events(is_active, end_at);
+
+CREATE TABLE event_messages (
+  event_id         INTEGER NOT NULL REFERENCES events(id),
+  chat_message_id  INTEGER NOT NULL,       -- Telegram message id in the group
+  posted_at        INTEGER NOT NULL,       -- unix seconds, UTC
+  PRIMARY KEY (event_id, chat_message_id)
+);
+-- "Latest message" for an event = the row with the max posted_at.
+
+CREATE TABLE reports (
+  id            INTEGER PRIMARY KEY,
+  event_id      INTEGER NOT NULL REFERENCES events(id),
+  created_at    INTEGER NOT NULL,
+  reporter_hash TEXT NOT NULL,             -- salted one-way hash of the Telegram user id
+  UNIQUE (event_id, reporter_hash)         -- one report per user per event
+);
 
 CREATE TABLE geocode_cache (
   query       TEXT PRIMARY KEY,          -- normalized address
@@ -156,35 +194,41 @@ CREATE TABLE processed_urls (
 ```
 
 Notes:
-- `source_url` is unique, so one page = one event. A repost of the same link updates the existing row.
-- Keep the `message_id` so edits and (eventually) deletions can be matched.
+- `source_url` is unique, so one page = one event. A repost of the same link adds a row to `event_messages` and does not create a second event.
+- `event_messages` lets an event link to the Telegram message that last mentioned it. Links use the group's message ids, so deleted messages are the only ones that can break (see 5).
+- `reports` stores no Telegram user ids, only a salted hash used to block duplicate reports.
 
 ## 5. Telegram setup
 
 1. Create the bot with BotFather. Keep the token in a Worker secret, never in the repo.
-2. Add the bot to the group as an **admin** (recommended, so it sees all messages) or disable privacy mode with `/setprivacy`.
+2. Add the bot to the group as an **admin** (required, so it sees all messages and can run `getChatMember` checks). The group owner can do this.
 3. Register the webhook:
    ```
    setWebhook?url=https://<api-domain>/telegram/webhook&secret_token=<SECRET>&allowed_updates=["message","edited_message"]
    ```
 4. Set the bot's menu button (or an inline button) to open the Mini App URL.
 5. Mini App opens inside Telegram, so there are no iframe limitations.
+6. Message links use the `https://t.me/c/<id>/<message_id>` format. This works only for members of a supergroup, so the group must be a supergroup (normal for private groups that have admins and bots).
 
 Known limitations:
 - Bots do not receive messages posted by other bots.
-- Bots are not notified of deleted messages. An event whose post is deleted stays until it expires or an admin removes it (see Admin tools).
+- Bots are not notified of deleted messages. An event whose post is deleted stays until it expires or the owner removes it with `/hide`.
 
 ## 6. Mini App (front end)
 
 - Single page, mobile-first, respects Telegram theme colors (`themeParams`).
 - Full-screen map (MapLibre GL JS) with:
-  - Markers for active events, clustered at low zoom.
-  - Popup/bottom sheet with title, start/end time (in the venue's timezone), venue, and a link to the original post/event page.
-  - A list view toggle sorted by start time.
+  - **Marker colors:** blue = `open` or `unknown`; grey = `waitlist` or `closed`. A small legend explains the colors.
+  - **Marker tap:** shows the event name and start time in a small popup. Tapping the **name** opens `message_url` (the latest Telegram message for the event) with `Telegram.WebApp.openTelegramLink()`.
+  - **Shared locations:** events with the same coordinates (rounded to 5 decimals, about 1 m) share one marker with a count badge. The marker is blue if any event in it is open, grey otherwise. Tapping it lists the events; tapping an event name opens that event's latest message. This is separate from low-zoom clustering (Milestone 4).
+  - Popup/bottom sheet with title, start/end time (in the venue's timezone), venue, registration label ("Registration open" / "Waitlist" / "Registration closed" / "Registration status unknown"), and a link to the original event page.
+- **Online panel:** a box beside the map (a bottom sheet on mobile) listing online events. Each row shows the platform icon (Zoom, Meet, Teams, Webex, generic), event name, and date. The icon uses the same blue/grey rule as markers. Tapping the name opens `message_url`.
+- A list view toggle sorted by start time (includes online events).
+- **Reporting an issue:** long-press (about 1.5 s, configurable) on an event name to open a "Report an issue" action. Confirming sends `POST /api/events/:id/report`. A short "Thanks, reported" confirmation is shown. On desktop browsers, the `contextmenu` event opens the same action. No reason is asked in v1.
 - Polling every ~25 seconds. Show "updated X seconds ago".
 - Calls `Telegram.WebApp.ready()` and `expand()` on load.
 - Tiles: Protomaps PMTiles on R2 (free egress), or a free-tier tile provider. Do **not** hotlink public OSM tile servers at this traffic level.
-- Works without the Telegram SDK in a normal browser, as a fallback.
+- Works without the Telegram SDK in a normal browser, as a fallback. In that case, message links open in a new tab, and reporting is disabled because it requires a Telegram identity.
 
 ### 6.1 Support button ("Buy me a coffee")
 
@@ -217,18 +261,20 @@ Upgrade path: in-app payments with Telegram Stars (`createInvoiceLink` with `XTR
 
 **Expected total: about $5/month.**
 
-Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With a 25-second edge cache, most reads never reach the Worker's database. Ingestion volume is one message per event post, a few per day.
+Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With a 25-second edge cache, most reads never reach the Worker's database. Ingestion volume is one message per event post, a few per day. Registration refresh adds a few page fetches per upcoming event per day, which is still small.
 
 ## 8. Operations and admin
 
-- **Admin commands** (bot, restricted to admin user IDs):
-  - `/hide <url|id>` — mark an event inactive.
+- **Admin commands** (bot). Allowed only when the sender is the group owner or an administrator, checked with `getChatMember` on each command. No admin ID list to maintain.
+  - `/hide <url|id>` — set `is_hidden`, removing the event from the map.
   - `/reprocess <url>` — re-run extraction.
-  - `/fix <id> <field>=<value>` — manual correction (e.g. location).
+  - `/fix <id> <field>=<value>` — manual correction (e.g. location, registration status).
+  - `/reports` — list events with reports, with counts and links.
 - **Logs**: Workers logs for every ingestion step, with `status` per URL.
 - **Review queue**: events skipped for `no_date` or `no_location` are visible via an admin-only endpoint.
-- **Secrets**: `BOT_TOKEN`, `WEBHOOK_SECRET`, `ADMIN_IDS`, `GROUP_CHAT_ID`, `NOMINATIM_CONTACT` — all as Worker secrets.
+- **Secrets**: `BOT_TOKEN`, `WEBHOOK_SECRET`, `GROUP_CHAT_ID`, `NOMINATIM_CONTACT`, `REPORT_HASH_SALT` — all as Worker secrets.
 - **Backups**: periodic D1 export to R2 (weekly is enough for v1).
+- Reports do not hide events automatically in v1. The owner reviews `/reports` and uses `/hide` or `/fix`.
 
 ## 9. Security and compliance
 
@@ -238,61 +284,71 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 - Sanitize all event text before rendering (no raw HTML in the Mini App).
 - Respect `robots.txt` and rate-limit per domain. Use an identifiable User-Agent.
 - Treat scraped content as untrusted data.
-- Store no personal data. The only Telegram data kept is message IDs and the URLs they contain. Sender identities are not stored.
+- The report endpoint validates the Telegram `initData` signature on the server, checks group membership with `getChatMember`, rate-limits per user, and rejects duplicate reports (see the `reports` table).
+- Store no personal data. Telegram data kept: message ids and the URLs they contain, and a salted hash of a reporter's id for duplicate checks. Sender names and raw user ids are not stored.
+- Open question (see 12): `GET /api/events` is public today, so anyone with the Mini App URL can read the group's events.
 
 ## 10. Edge cases
 
 | Case | Handling |
 |---|---|
-| Same link posted twice | Upsert by `source_url`; one map pin |
-| Message edited to change link | Re-run pipeline; remove old event if the URL is no longer present |
+| Same link posted twice | Upsert by `source_url`; one map pin; new `event_messages` row |
+| Message edited to change link | Re-run pipeline; delete that message's `event_messages` row if the URL is gone; remove the event if no rows remain |
 | Page has no date | Not shown; status `no_date` |
-| Page has no location (online event) | Option: show in a separate "online" list, not on the map |
+| Page has no location and is not online | Not shown; status `no_location`, shown in review queue |
+| Online event (no location) | Shown in the online panel, not on the map |
+| Hybrid event (location + online link) | Shown on the map and in the online panel |
+| No end time | End = start + 1 day |
 | Multi-day event | `end_at` is the last day's end |
-| Page changes after posting | Re-fetch periodically for upcoming events (e.g. daily) |
-| Page is down or blocked | Retry with backoff (3 attempts); status `fetch_error` |
+| Event fills up or closes after posting | Registration refreshed on the cron schedule (hourly within 7 days of start, daily otherwise); marker turns grey |
+| Registration status can't be determined | `unknown`; shown blue |
+| Online event with no recognised platform | Generic online icon (`other`) |
+| Page is down or blocked | Retry with backoff (3 attempts); status `fetch_error`; keep the last known data |
 | Geocoder can't find venue | Keep event, no pin; status `no_location`, shown in review queue |
 | Time without timezone | Use venue timezone; fall back to group default |
 | Expired event | Cron sets `is_active = false`; removed from API |
+| Event post deleted in Telegram | Stays until it expires or the owner runs `/hide` |
+| Many reports on one event | Shown in `/reports`; no automatic action in v1 |
 
 ## 11. Roadmap
 
 **Milestone 1 — Ingestion MVP**
 - Telegram webhook + secret validation.
-- URL extraction from messages.
-- JSON-LD + meta parsing.
+- URL extraction from messages; `event_messages` links.
+- JSON-LD + meta parsing, including registration status and online detection.
 - Nominatim geocoding with cache.
 - Store events in D1.
-- Manual test with a handful of real links.
+- Manual test with a handful of real links (including one online and one waitlisted event).
 
 **Milestone 2 — Map MVP**
 - `GET /api/events`.
-- Mini App with MapLibre map, markers, popups.
+- Mini App with MapLibre map, markers colored by registration status, legend, and popups.
+- Shared-location markers with event list on tap.
+- Message links from event names.
+- Online panel.
 - Bot "Open map" button.
 - Polling at 25 s.
 - Support button linking to the external tip page (section 6.1).
 
 **Milestone 3 — Reliability**
-- Expiry cron.
+- Expiry cron and registration-status refresh.
 - Parsing fallbacks (`<time>`, text).
 - Edited-message handling.
 - Retries, timeouts, and status tracking.
-- Admin commands.
+- Admin commands (`/hide`, `/reprocess`, `/fix`, `/reports`), authorized with `getChatMember`.
+- Issue report endpoint and long-press UI.
 
 **Milestone 4 — Polish**
-- Clustering, list view, filters (date, free/paid if detectable).
+- Clustering, list view, filters (date, free/paid if detectable, hide closed/waitlisted events).
 - Timezone display.
 - Backups and monitoring.
 - Optional: push updates to open Mini Apps via Durable Object WebSocket (replaces polling).
 
 ## 12. Open questions
 
-1. Is the group public or private? (Affects whether the bot can be added and what link previews look like.)
-2. Can the bot be added as an admin in the group?
-3. Are online-only events in scope for the map, or a separate list?
-4. What is the default event duration when no end time is given?
-5. Who are the admins (Telegram user IDs) for moderation?
-6. Should users be able to report wrong events from the Mini App?
+1. Should `GET /api/events` require Telegram login (`initData` from the Mini App), so only group members can see the map? This is recommended for a private group. It conflicts with the shared 25 s edge cache, which can be kept by verifying the request and then serving a cached body.
+2. What should the grey state be labeled as in the UI: "Waitlist" and "Registration closed" as separate labels, or one "Not open" label?
+3. Should the report threshold trigger an automatic hide (for example, 3 reports), or stay manual in v1?
 
 ## 13. Decisions log
 
@@ -307,3 +363,11 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 | Language | TypeScript | Workers and WebApp SDK both native |
 | Live updates | Polling (v1), WebSocket later | Simple first; upgrade if needed |
 | Tipping | Ko-fi page via `openLink` (v1) | No backend or payment code; Stars is a later upgrade |
+| Marker colors | Blue = open or unknown; grey = waitlist or closed | Shows which events are still joinable; unknown never hides an event |
+| Default event duration | 1 day when no end time | Owner's choice |
+| Online events | Separate panel beside the map, icon colored like markers | Online events have no pin; hybrid events appear in both |
+| Admin authorization | Group owner or admin, checked with `getChatMember` | No ID list to maintain; owner is the only admin for now |
+| Message links | Latest message per event, via `event_messages` | Users reach the most recent post about an event |
+| Shared locations | One marker per coordinate, listing events on tap | Avoids stacked, unclickable pins |
+| Issue reports | Long-press event name, one report per user, no auto-hide | Owner reviews reports manually; avoids abuse by a single user |
+| Group size | Private group, ~450 members | Sizing for traffic and access control |
