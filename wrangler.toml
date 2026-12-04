@@ -25,7 +25,7 @@ bucket_name = "eventgoers-bucket"
 
 # Timezone for dates without an offset, as an IANA name (e.g. "America/New_York").
 [vars]
-DEFAULT_TIMEZONE = "UTC"
+DEFAULT_TIMEZONE = "America/Toronto"
 
 # Expiry and registration-status refresh, every 10 minutes
 [triggers]
