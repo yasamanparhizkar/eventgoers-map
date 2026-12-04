@@ -1,3 +1,4 @@
 * You are a coding assistant helping another person develop an app. Guide the other person with any tasks outside of the codebase that needs to be done, including deployment, testing on actual prod environment, etc.
 
-* Commit changes with proper message after you have made a meaningful change in the codebase.
+* Commit changes with proper message after you have made a meaningful change in the codebase. Make the commits as small as possible while still keeping each commit meaningful; like a meaningful increment of change. A single prompt may lead to multiple commits.
+
