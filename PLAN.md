@@ -53,7 +53,7 @@ The Mini App has two areas: the **map** and a **side panel**. Clicking a marker 
       ▲ polls every ~25s
       │
  ┌──────────────────────────────────────────┐
- │ Mini App (static site, Cloudflare Pages) │
+ │ Mini App (static assets, same Worker)    │
  │  MapLibre GL JS + OSM-based tiles        │
  │  Telegram WebApp SDK                     │
  └──────────────────────────────────────────┘
@@ -73,10 +73,12 @@ The Mini App has two areas: the **map** and a **side panel**. Clicking a marker 
 | Expiry + refresh cron | Cloudflare Cron Trigger | Flags ended events; re-fetches upcoming events to update registration status |
 | Storage | Cloudflare D1 | Events, message links, reports, geocode cache, processed URLs |
 | Mini App | Static HTML/TS, MapLibre GL JS, Telegram WebApp SDK | Renders the map and side panel |
-| Hosting | Cloudflare Pages | Serves the Mini App |
+| Hosting | Same Worker (static assets) | Serves the Mini App's files; the webhook, API, and cron run in the same Worker |
 | Bot | Telegram Bot API (BotFather) | Receives group messages, provides the "Open map" button, admin commands |
 
 Language: TypeScript end to end. Workers run JS/TS natively, and the Telegram WebApp SDK is JS.
+
+Deployment: one Cloudflare Worker, `eventgoers-map`, runs the webhook, the API, and the cron, and serves the Mini App as static assets. Cloudflare Pages is not used. The ingest and API boxes above are logical parts of that one Worker.
 
 ## 3. Data flow
 
@@ -135,6 +137,12 @@ An event is **active** when `now < end_at` and (it has valid coordinates **or** 
 - `GET /api/events` returns active events as GeoJSON-like JSON. Each event includes: `id`, `title`, `start_at`, `end_at`, `timezone`, `venue_text`, `lat`, `lng`, `registration_status`, `is_online`, `online_platform`, and `message_url` (link to the latest Telegram message for the event; see 6).
 - Edge-cache the response for 20–30 seconds, so the 5,000 daily views mostly hit the cache.
 - The Mini App polls the endpoint every ~25 seconds, and pauses polling when the app is in the background.
+
+### 3.6 Retention
+- After each ingest run, keep only the **100 most recent events** in the database. "Most recent" means the newest `event_messages.posted_at` for the event.
+- Events beyond the 100 are deleted, along with their `event_messages`, `reports`, and `processed_urls` rows. The geocode cache is kept, since it is small.
+- Retention counts every stored event, including expired and hidden ones.
+- If a deleted link is posted again, it is processed as a new event.
 
 ## 4. Data model (D1)
 
@@ -205,7 +213,7 @@ Notes:
 
 1. Create the bot with BotFather. Keep the token in a Worker secret, never in the repo.
 2. Add the bot to the group as an **admin** (required, so it sees all messages and can run `getChatMember` checks). The group owner can do this.
-3. Register the webhook:
+3. Register the webhook after the first deploy, because Telegram checks that the URL responds. Use the production `workers.dev` URL, not a preview URL, so the address stays stable:
    ```
    setWebhook?url=https://<api-domain>/telegram/webhook&secret_token=<SECRET>&allowed_updates=["message","edited_message"]
    ```
@@ -249,7 +257,7 @@ Supporters can tip the maintainer through the Ko-fi page at `https://ko-fi.com/y
 
 - A small "Support this map ☕" button sits in the Mini App header or footer.
 - On tap, the app calls `Telegram.WebApp.openLink(url)` so the page opens in the system browser. Don't use a plain `<a target="_blank">`, because Telegram handles external links differently inside Mini Apps.
-- The URL is a static config value (`SUPPORT_URL = "https://ko-fi.com/yasamanp"`) in the Mini App build, not a secret. Changing it means redeploying the Pages site.
+- The URL is a static config value (`SUPPORT_URL = "https://ko-fi.com/yasamanp"`) in the Mini App build, not a secret. Changing it means redeploying the Worker.
 - No bot, Worker, or database changes are needed. Payments, receipts, and payouts are handled by the external platform.
 - Fallback: if `window.Telegram?.WebApp` is missing (plain browser), open the link with `window.open(url, "_blank", "noopener")`.
 - Show the button only in the Mini App footer, not over the map, so it doesn't block markers.
@@ -266,10 +274,10 @@ Upgrade path: in-app payments with Telegram Stars (`createInvoiceLink` with `XTR
 |---|---|---|
 | Ingest + API workers | Cloudflare Workers | Paid plan (~$5/mo) for longer CPU time during scraping |
 | Database | Cloudflare D1 | Free tier (well within limits) |
-| Mini App | Cloudflare Pages | Free |
+| Mini App | Worker static assets (same Worker) | Free |
 | Tiles | Protomaps PMTiles on R2 | Free tier likely sufficient |
 | Geocoding | Nominatim | Free (rate-limited, cached) |
-| Domain | Any registrar | ~$10–15/yr (optional; `*.pages.dev` works) |
+| Domain | Any registrar | ~$10–15/yr (optional; `*.workers.dev` works) |
 | Bot | Telegram | Free |
 
 **Expected total: about $5/month.**
@@ -323,6 +331,7 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 | Expired event | Cron sets `is_active = false`; removed from API, the map, and the side panel |
 | Event post deleted in Telegram | Stays until it expires or the owner runs `/hide` |
 | Many reports on one event | Shown in `/reports`; no automatic action in v1 |
+| More than 100 events stored | Delete the oldest by latest post (see 3.6); a re-posted link comes back as a new event |
 
 ## 11. Roadmap
 
@@ -331,7 +340,7 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 - URL extraction from messages; `event_messages` links.
 - JSON-LD + meta parsing, including registration status and online detection.
 - Nominatim geocoding with cache.
-- Store events in D1.
+- Store events in D1, with the 100-event retention rule (see 3.6).
 - Manual test with a handful of real links (including one online and one waitlisted event).
 
 **Milestone 2 — Map MVP**
@@ -364,6 +373,7 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 1. Should `GET /api/events` require Telegram login (`initData` from the Mini App), so only group members can see the map? This is recommended for a private group. It conflicts with the shared 25 s edge cache, which can be kept by verifying the request and then serving a cached body.
 2. What should the grey state be labeled as in the UI: "Waitlist" and "Registration closed" as separate labels, or one "Not open" label?
 3. Should the report threshold trigger an automatic hide (for example, 3 reports), or stay manual in v1?
+4. Under the 100-event retention rule (3.6), an upcoming event posted early can be deleted once 100 newer events arrive. Should upcoming events be exempt from the limit?
 
 ## 13. Decisions log
 
@@ -374,7 +384,7 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 | Extraction | Deterministic parsing, no LLM | Cost and predictability |
 | Map | MapLibre GL JS, custom | Google MyMaps has no API |
 | Embedding | Telegram Mini App | Iframes can't be embedded in chat |
-| Hosting | Cloudflare Workers, D1, Pages | Free/cheap, edge-fast, one vendor |
+| Hosting | Cloudflare Workers (with static assets), D1, R2 | Free/cheap, edge-fast, one vendor; Pages dropped because Cloudflare recommends Workers for new projects |
 | Language | TypeScript | Workers and WebApp SDK both native |
 | Live updates | Polling (v1), WebSocket later | Simple first; upgrade if needed |
 | Tipping | Ko-fi page via `openLink` (v1) | No backend or payment code; Stars is a later upgrade |
@@ -389,3 +399,4 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 | Shared locations | One marker per coordinate, listing its events in the side panel | Avoids stacked, unclickable pins |
 | Issue reports | Long-press event name, one report per user, no auto-hide | Owner reviews reports manually; avoids abuse by a single user |
 | Group size | Private group, ~450 members | Sizing for traffic and access control |
+| Storage retention | Keep the 100 most recent events, by latest post | Keeps D1 from growing without bound |
