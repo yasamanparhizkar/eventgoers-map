@@ -141,6 +141,8 @@ An event is **active** when `now < end_at` and (it has valid coordinates **or** 
 ### 3.6 Retention
 - After each ingest run, keep only the **100 most recent events** in the database. "Most recent" means the newest `event_messages.posted_at` for the event.
 - Events beyond the 100 are deleted, along with their `event_messages`, `reports`, and `processed_urls` rows. The geocode cache is kept, since it is small.
+- **Active events are never deleted**, even if they are older than the 100 most recent (`now < end_at`). In that case the table holds more than 100 rows until those events end.
+- **Capacity warning:** when the number of active events reaches **95**, the owner is notified so the 100 cap can be raised. The notice is sent once each time the count crosses 95, not on every run. Delivery: a private bot message to the owner, which requires the owner to send `/start` to the bot once.
 - Retention counts every stored event, including expired and hidden ones.
 - If a deleted link is posted again, it is processed as a new event.
 
@@ -331,7 +333,8 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 | Expired event | Cron sets `is_active = false`; removed from API, the map, and the side panel |
 | Event post deleted in Telegram | Stays until it expires or the owner runs `/hide` |
 | Many reports on one event | Shown in `/reports`; no automatic action in v1 |
-| More than 100 events stored | Delete the oldest by latest post (see 3.6); a re-posted link comes back as a new event |
+| More than 100 events stored | Delete the oldest non-active events by latest post (see 3.6); active events are kept; a re-posted link comes back as a new event |
+| 95 or more active events | Owner is notified so the 100 cap can be raised (see 3.6) |
 
 ## 11. Roadmap
 
@@ -373,8 +376,6 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 1. Should `GET /api/events` require Telegram login (`initData` from the Mini App), so only group members can see the map? This is recommended for a private group. It conflicts with the shared 25 s edge cache, which can be kept by verifying the request and then serving a cached body.
 2. What should the grey state be labeled as in the UI: "Waitlist" and "Registration closed" as separate labels, or one "Not open" label?
 3. Should the report threshold trigger an automatic hide (for example, 3 reports), or stay manual in v1?
-4. Under the 100-event retention rule (3.6), an upcoming event posted early can be deleted once 100 newer events arrive. Should upcoming events be exempt from the limit?
-
 ## 13. Decisions log
 
 | Decision | Choice | Reason |
@@ -399,4 +400,4 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 | Shared locations | One marker per coordinate, listing its events in the side panel | Avoids stacked, unclickable pins |
 | Issue reports | Long-press event name, one report per user, no auto-hide | Owner reviews reports manually; avoids abuse by a single user |
 | Group size | Private group, ~450 members | Sizing for traffic and access control |
-| Storage retention | Keep the 100 most recent events, by latest post | Keeps D1 from growing without bound |
+| Storage retention | Keep the 100 most recent events, by latest post; never delete active events; warn the owner at 95 active events | Keeps D1 bounded without losing upcoming events; the warning lets the owner raise the cap before it matters |
