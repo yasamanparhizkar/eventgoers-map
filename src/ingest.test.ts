@@ -4,22 +4,43 @@ import { processMessage } from "./ingest.ts";
 import type { TgMessage } from "./telegram.ts";
 import type { Env } from "./types.ts";
 
-// Fake D1 that records every SQL statement and returns no rows.
-function fakeEnv(): { env: Env; sql: string[] } {
+interface FakeOptions {
+  // Event ids currently linked to the message being processed.
+  linkedEventIds?: number[];
+  // Events left without any message link, as returned by the orphan query.
+  orphanEventIds?: number[];
+}
+
+// Fake D1 that records every SQL statement it runs or batches.
+function fakeEnv(opts: FakeOptions = {}): { env: Env; sql: string[] } {
   const sql: string[] = [];
+  const linked = opts.linkedEventIds ?? [];
+  const orphans = opts.orphanEventIds ?? [];
+
+  const rowsFor = (text: string): unknown[] => {
+    // Check the orphan query first: its text also contains "SELECT event_id FROM event_messages".
+    if (text.includes("NOT IN (SELECT event_id")) {
+      return orphans.map((id) => ({ id, source_url: `https://example.com/event-${id}` }));
+    }
+    if (text.startsWith("SELECT event_id FROM event_messages")) return linked.map((event_id) => ({ event_id }));
+    return [];
+  };
+
   const DB = {
     prepare(text: string) {
       const stmt = {
+        text,
         bind() {
           return stmt;
         },
         async first() {
           sql.push(text);
-          return null;
+          if (text.includes("SELECT id FROM events WHERE source_url")) return { id: 7 };
+          return rowsFor(text)[0] ?? null;
         },
         async all() {
           sql.push(text);
-          return { results: [] };
+          return { results: rowsFor(text) };
         },
         async run() {
           sql.push(text);
@@ -28,8 +49,8 @@ function fakeEnv(): { env: Env; sql: string[] } {
       };
       return stmt;
     },
-    async batch() {
-      sql.push("BATCH");
+    async batch(stmts: Array<{ text: string }>) {
+      for (const s of stmts) sql.push(s.text);
       return [];
     },
   };
@@ -73,37 +94,46 @@ const EVENT_PAGE = `<html><head><script type="application/ld+json">${JSON.string
 
 const BLOG_PAGE = `<html><head><title>My blog</title></head><body>Just a post about tea.</body></html>`;
 
-const isEventWrite = (s: string) => /INSERT INTO events|DELETE FROM events|BATCH|DELETE FROM event_messages/.test(s);
+const isEventWrite = (s: string) => /INSERT INTO events|DELETE FROM events|DELETE FROM event_messages/.test(s);
 
-test("message with no link changes nothing", async () => {
-  const { env, sql } = fakeEnv();
+test("new message with no link changes nothing", async () => {
+  const { env, sql } = fakeEnv({ linkedEventIds: [7] });
   mockFetch({});
   await processMessage(env, message("Great meetup last night!"), false);
   assert.deepEqual(sql, []);
 });
 
-test("edited message with no link changes nothing", async () => {
-  const { env, sql } = fakeEnv();
-  mockFetch({});
-  await processMessage(env, message("Never mind, see you next time"), true);
-  assert.deepEqual(sql, []);
-});
-
-test("link that is not an event page changes nothing on the map", async () => {
+test("new message with a link that is not an event page changes nothing on the map", async () => {
   const { env, sql } = fakeEnv();
   mockFetch({ "https://example.com/blog": BLOG_PAGE });
   await processMessage(env, message("read https://example.com/blog"), false);
   assert.equal(sql.some(isEventWrite), false, sql.join("\n"));
 });
 
-test("edited message whose link is not an event page changes nothing on the map", async () => {
-  const { env, sql } = fakeEnv();
-  mockFetch({ "https://example.com/blog": BLOG_PAGE });
-  await processMessage(env, message("oops, https://example.com/blog"), true);
-  assert.equal(sql.some(isEventWrite), false, sql.join("\n"));
+test("edit that removes the event link removes the event from the map", async () => {
+  const { env, sql } = fakeEnv({ linkedEventIds: [7], orphanEventIds: [7] });
+  mockFetch({});
+  await processMessage(env, message("Sorry, wrong post, ignore this"), true);
+  assert.ok(sql.includes("DELETE FROM event_messages WHERE chat_message_id = ? AND event_id = ?"), sql.join("\n"));
+  assert.ok(sql.includes("DELETE FROM events WHERE id = ?"), sql.join("\n"));
 });
 
-test("control: an event page does write to the map", async () => {
+test("edit that replaces the event link with a non-event link removes the event", async () => {
+  const { env, sql } = fakeEnv({ linkedEventIds: [7], orphanEventIds: [7] });
+  mockFetch({ "https://example.com/blog": BLOG_PAGE });
+  await processMessage(env, message("oops, https://example.com/blog"), true);
+  assert.ok(sql.includes("DELETE FROM events WHERE id = ?"), sql.join("\n"));
+});
+
+test("edit that keeps the event link leaves the event in place", async () => {
+  const { env, sql } = fakeEnv({ linkedEventIds: [7] });
+  mockFetch({ "https://example.com/talk": EVENT_PAGE });
+  await processMessage(env, message("fixed typo: https://example.com/talk"), true);
+  assert.equal(sql.some((s) => s.startsWith("DELETE FROM events")), false, sql.join("\n"));
+  assert.equal(sql.some((s) => s.startsWith("DELETE FROM event_messages")), false, sql.join("\n"));
+});
+
+test("control: a new event page writes to the map", async () => {
   const { env, sql } = fakeEnv();
   mockFetch({ "https://example.com/talk": EVENT_PAGE });
   await processMessage(env, message("talk: https://example.com/talk"), false);

@@ -7,11 +7,11 @@ import { fetchPage, isTransient, normalizeUrl, type FetchOutcome } from "./web.t
 import { nowSec, sleep } from "./util.ts";
 
 // Runs the ingestion pipeline for one group message (new or edited).
-// Only links to event pages can change the map. A message with no links, or with
-// links that are not event pages, leaves events untouched.
+// A new message only changes the map when it links to an event page. An edit also
+// removes the events it no longer links to, so deleting the link removes the event.
 export async function processMessage(env: Env, msg: TgMessage, edited: boolean): Promise<void> {
   const urls = extractUrls(msg);
-  if (urls.length === 0) return;
+  if (urls.length === 0 && !edited) return;
 
   const robots = new Map<string, string[]>();
   const linked = new Set<number>();
@@ -19,7 +19,7 @@ export async function processMessage(env: Env, msg: TgMessage, edited: boolean):
     const id = await ingestUrl(env, raw, msg, edited, robots);
     if (id !== null) linked.add(id);
   }
-  if (linked.size === 0) return;
+  if (linked.size === 0 && !edited) return;
 
   // On edit, drop links from this message to events it no longer mentions.
   if (edited) await pruneLinks(env, msg.message_id, linked);
