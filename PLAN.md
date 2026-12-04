@@ -4,7 +4,9 @@
 
 Eventgoers Map shows technical events that are shared in a private Telegram group, on a live map, inside Telegram.
 
-Members post event links in the group. The system reads each new message, extracts the event's time, location, and registration status from the linked page, and — if the event has not yet ended — places it on a map. Online events (no physical location) are listed in a separate panel. Users open the map as a Telegram Mini App from a bot button.
+Members post event links in the group. The system reads each new message, extracts the event's time, location, and registration status from the linked page, and — if the event has not yet ended — places it on a map. Online events (no physical location) have no pin; they are listed in the side panel. Users open the map as a Telegram Mini App from a bot button.
+
+The Mini App has two areas: the **map** and a **side panel**. Clicking a marker lists that location's events in the side panel. Clicking the online icon in the map's top-left corner lists the online events in the side panel.
 
 **Goals**
 - Show only *active* events (not yet ended) on a map.
@@ -70,7 +72,7 @@ Members post event links in the group. The system reads each new message, extrac
 | API worker | TypeScript, Cloudflare Workers | Serves active events and accepts issue reports |
 | Expiry + refresh cron | Cloudflare Cron Trigger | Flags ended events; re-fetches upcoming events to update registration status |
 | Storage | Cloudflare D1 | Events, message links, reports, geocode cache, processed URLs |
-| Mini App | Static HTML/TS, MapLibre GL JS, Telegram WebApp SDK | Renders the map, online panel, and event lists |
+| Mini App | Static HTML/TS, MapLibre GL JS, Telegram WebApp SDK | Renders the map and side panel |
 | Hosting | Cloudflare Pages | Serves the Mini App |
 | Bot | Telegram Bot API (BotFather) | Receives group messages, provides the "Open map" button, admin commands |
 
@@ -112,13 +114,13 @@ Rules:
 1. JSON-LD `offers.availability`: `InStock` or `LimitedAvailability` → `open`; `SoldOut` → `closed`.
 2. Page text or button labels: "join waitlist", "waitlist" → `waitlist`; "sold out", "registration closed", "registrations are closed" → `closed`; "register", "RSVP", "get tickets" → `open`.
 3. A registration deadline in the past → `closed`.
-4. Otherwise → `unknown`. `unknown` is shown as open (blue), so an uncertain parse never greys out an event.
+4. Otherwise → `unknown`. `unknown` counts as **still registering** (see 6), so an uncertain parse never greys out an event.
 
 **Online detection** (`is_online`, `online_platform`):
 - JSON-LD `eventAttendanceMode` is `OnlineEventAttendanceMode` (or `MixedEventAttendanceMode`), or `location` is a `VirtualLocation`.
 - Or the page links to a known platform: Zoom, Google Meet, Microsoft Teams, Webex, etc.
 - `online_platform` is one of `zoom | meet | teams | webex | other`. An online event with no recognised platform uses `other`.
-- **Hybrid events** (physical location and online link): shown on the map and also listed in the online panel, with the online link in the popup.
+- **Hybrid events** (physical location and online link): shown on the map and also listed under the online icon, with the online link in the event's side-panel entry.
 
 ### 3.3 Geocoding
 - Provider: Nominatim (OSM), at most 1 request/second, with a descriptive User-Agent.
@@ -217,15 +219,25 @@ Known limitations:
 ## 6. Mini App (front end)
 
 - Single page, mobile-first, respects Telegram theme colors (`themeParams`).
-- Full-screen map (MapLibre GL JS) with:
-  - **Marker colors:** blue = `open` or `unknown`; grey = `waitlist` or `closed`. A small legend explains the colors.
-  - **Marker tap:** shows the event name and start time in a small popup. Tapping the **name** opens `message_url` (the latest Telegram message for the event) with `Telegram.WebApp.openTelegramLink()`.
-  - **Shared locations:** events with the same coordinates (rounded to 5 decimals, about 1 m) share one marker with a count badge. The marker is blue if any event in it is open, grey otherwise. Tapping it lists the events; tapping an event name opens that event's latest message. This is separate from low-zoom clustering (Milestone 4).
-  - Popup/bottom sheet with title, start/end time (in the venue's timezone), venue, registration label ("Registration open" / "Waitlist" / "Registration closed" / "Registration status unknown"), and a link to the original event page.
-- **Online panel:** a box beside the map (a bottom sheet on mobile) listing online events. Each row shows the platform icon (Zoom, Meet, Teams, Webex, generic), event name, and date. The icon uses the same blue/grey rule as markers. Tapping the name opens `message_url`.
-- A list view toggle sorted by start time (includes online events).
+- Layout: a **map** (MapLibre GL JS) and a **side panel**.
+  - On wide screens, the side panel sits beside the map. On narrow (mobile) screens, it is a bottom sheet with the same content.
+  - The side panel is empty until the user taps a marker or the online icon. It then shows a close control.
+
+**Map**
+- **Marker colors:** a marker is **grey** only when every active event at that location is `waitlist` or `closed`. If at least one event there is `open` or `unknown`, the marker is **blue**. A small legend explains the colors.
+- **Marker tap:** opens the side panel with **all active events at that location**, sorted by start time.
+- **Shared locations:** events with the same coordinates (rounded to 5 decimals, about 1 m) share one marker. Clustering at low zoom (Milestone 4) stays separate from this.
+- **Online icon:** a button in the map's **top-left corner**. Tapping it opens the side panel with all **active online events**, sorted by start time. The icon shows a count badge. Its color follows the same rule as markers (blue if any online event is `open` or `unknown`, grey otherwise).
+
+**Side panel entries**
+- Each event shows: name, start and end time (in the venue's timezone), venue (or the platform icon and name for online events), and a registration label ("Registration open" / "Waitlist" / "Registration closed" / "Registration status unknown").
+- Tapping the event **name** opens `message_url` (the latest Telegram message for the event) with `Telegram.WebApp.openTelegramLink()`.
+- Each entry also links to the original event page.
+- Hybrid events appear under the marker and under the online icon. Their entries include the online link.
 - **Reporting an issue:** long-press (about 1.5 s, configurable) on an event name to open a "Report an issue" action. Confirming sends `POST /api/events/:id/report`. A short "Thanks, reported" confirmation is shown. On desktop browsers, the `contextmenu` event opens the same action. No reason is asked in v1.
-- Polling every ~25 seconds. Show "updated X seconds ago".
+
+**General**
+- Polling every ~25 seconds. The open side panel refreshes its contents on each poll. Show "updated X seconds ago".
 - Calls `Telegram.WebApp.ready()` and `expand()` on load.
 - Tiles: Protomaps PMTiles on R2 (free egress), or a free-tier tile provider. Do **not** hotlink public OSM tile servers at this traffic level.
 - Works without the Telegram SDK in a normal browser, as a fallback. In that case, message links open in a new tab, and reporting is disabled because it requires a Telegram identity.
@@ -266,7 +278,7 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 ## 8. Operations and admin
 
 - **Admin commands** (bot). Allowed only when the sender is the group owner or an administrator, checked with `getChatMember` on each command. No admin ID list to maintain.
-  - `/hide <url|id>` — set `is_hidden`, removing the event from the map.
+  - `/hide <url|id>` — set `is_hidden`, removing the event from the map and side panel.
   - `/reprocess <url>` — re-run extraction.
   - `/fix <id> <field>=<value>` — manual correction (e.g. location, registration status).
   - `/reports` — list events with reports, with counts and links.
@@ -296,17 +308,18 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 | Message edited to change link | Re-run pipeline; delete that message's `event_messages` row if the URL is gone; remove the event if no rows remain |
 | Page has no date | Not shown; status `no_date` |
 | Page has no location and is not online | Not shown; status `no_location`, shown in review queue |
-| Online event (no location) | Shown in the online panel, not on the map |
-| Hybrid event (location + online link) | Shown on the map and in the online panel |
+| Online event (no location) | No pin; listed under the online icon |
+| Hybrid event (location + online link) | Pin at its location; also listed under the online icon |
+| Location with mixed statuses | Blue if any event there is `open` or `unknown`; grey only if all are `waitlist` or `closed` |
 | No end time | End = start + 1 day |
 | Multi-day event | `end_at` is the last day's end |
-| Event fills up or closes after posting | Registration refreshed on the cron schedule (hourly within 7 days of start, daily otherwise); marker turns grey |
-| Registration status can't be determined | `unknown`; shown blue |
+| Event fills up or closes after posting | Registration refreshed on the cron schedule (hourly within 7 days of start, daily otherwise); marker turns grey when no open event remains at that location |
+| Registration status can't be determined | `unknown`; treated as still registering (blue) |
 | Online event with no recognised platform | Generic online icon (`other`) |
 | Page is down or blocked | Retry with backoff (3 attempts); status `fetch_error`; keep the last known data |
 | Geocoder can't find venue | Keep event, no pin; status `no_location`, shown in review queue |
 | Time without timezone | Use venue timezone; fall back to group default |
-| Expired event | Cron sets `is_active = false`; removed from API |
+| Expired event | Cron sets `is_active = false`; removed from API, the map, and the side panel |
 | Event post deleted in Telegram | Stays until it expires or the owner runs `/hide` |
 | Many reports on one event | Shown in `/reports`; no automatic action in v1 |
 
@@ -322,10 +335,11 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 
 **Milestone 2 — Map MVP**
 - `GET /api/events`.
-- Mini App with MapLibre map, markers colored by registration status, legend, and popups.
-- Shared-location markers with event list on tap.
-- Message links from event names.
-- Online panel.
+- Mini App layout: map plus side panel.
+- Markers colored by registration status, with legend.
+- Marker tap lists the location's active events in the side panel.
+- Online icon (top-left) lists online events in the side panel.
+- Event names link to the latest Telegram message.
 - Bot "Open map" button.
 - Polling at 25 s.
 - Support button linking to the external tip page (section 6.1).
@@ -339,7 +353,7 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 - Issue report endpoint and long-press UI.
 
 **Milestone 4 — Polish**
-- Clustering, list view, filters (date, free/paid if detectable, hide closed/waitlisted events).
+- Clustering at low zoom, filters (date, free/paid if detectable, hide grey events).
 - Timezone display.
 - Backups and monitoring.
 - Optional: push updates to open Mini Apps via Durable Object WebSocket (replaces polling).
@@ -363,11 +377,12 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 | Language | TypeScript | Workers and WebApp SDK both native |
 | Live updates | Polling (v1), WebSocket later | Simple first; upgrade if needed |
 | Tipping | Ko-fi page via `openLink` (v1) | No backend or payment code; Stars is a later upgrade |
-| Marker colors | Blue = open or unknown; grey = waitlist or closed | Shows which events are still joinable; unknown never hides an event |
+| UI layout | Map plus side panel; no separate list view | Marker and online-icon taps both fill the same panel |
+| Marker colors | Grey only if every event at the location is waitlisted or closed; otherwise blue | A location stays joinable while any event there is open; unknown counts as open |
 | Default event duration | 1 day when no end time | Owner's choice |
-| Online events | Separate panel beside the map, icon colored like markers | Online events have no pin; hybrid events appear in both |
+| Online events | Listed under a top-left icon in the side panel; no pin | Online events have no location to pin; hybrid events appear in both places |
 | Admin authorization | Group owner or admin, checked with `getChatMember` | No ID list to maintain; owner is the only admin for now |
 | Message links | Latest message per event, via `event_messages` | Users reach the most recent post about an event |
-| Shared locations | One marker per coordinate, listing events on tap | Avoids stacked, unclickable pins |
+| Shared locations | One marker per coordinate, listing its events in the side panel | Avoids stacked, unclickable pins |
 | Issue reports | Long-press event name, one report per user, no auto-hide | Owner reviews reports manually; avoids abuse by a single user |
 | Group size | Private group, ~450 members | Sizing for traffic and access control |
