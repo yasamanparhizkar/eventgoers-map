@@ -164,7 +164,7 @@ CREATE TABLE events (
   is_online          INTEGER NOT NULL DEFAULT 0,
   online_platform    TEXT,                 -- 'zoom' | 'meet' | 'teams' | 'webex' | 'other' | NULL
   is_active          INTEGER NOT NULL DEFAULT 1,
-  is_hidden          INTEGER NOT NULL DEFAULT 0,  -- set by admin via /hide
+  is_hidden          INTEGER NOT NULL DEFAULT 0,  -- set by admin via /hide, cleared via /unhide
   extracted_by       TEXT,                 -- 'jsonld' | 'meta' | 'time' | 'text'
   refreshed_at       INTEGER,              -- last time the page was re-fetched
   created_at         INTEGER NOT NULL,
@@ -290,6 +290,7 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 
 - **Admin commands** (bot). Allowed only when the sender is the group owner or an administrator, checked with `getChatMember` on each command. No admin ID list to maintain.
   - `/hide <url|id>` — set `is_hidden`, removing the event from the map and side panel.
+  - `/unhide <url|id>` — clear `is_hidden`, putting a hidden event back on the map and side panel. Re-posting a hidden event does not clear the flag.
   - `/reprocess <url>` — re-run extraction.
   - `/fix <id> <field>=<value>` — manual correction (e.g. location, registration status).
   - `/reports` — list events with reports, with counts and links.
@@ -362,7 +363,7 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 - Parsing fallbacks (`<time>`, text).
 - Edited-message handling.
 - Retries, timeouts, and status tracking.
-- Admin commands (`/hide`, `/reprocess`, `/fix`, `/reports`), authorized with `getChatMember`.
+- Admin commands (`/hide`, `/unhide`, `/reprocess`, `/fix`, `/reports`), authorized with `getChatMember`.
 - Issue report endpoint and long-press UI.
 
 **Milestone 4 — Polish**
