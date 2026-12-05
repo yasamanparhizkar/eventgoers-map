@@ -161,19 +161,6 @@ export async function fetchPage(rawUrl: string, robots: Map<string, string[]>): 
     }
 
     if (!res.ok) {
-      // Temporary diagnostics: which response the target site sent, and why it refused.
-      console.log(
-        "fetch_http_error",
-        JSON.stringify({
-          url: current.toString(),
-          status: res.status,
-          server: res.headers.get("server"),
-          cfRay: res.headers.get("cf-ray"),
-          cfMitigated: res.headers.get("cf-mitigated"),
-          retryAfter: res.headers.get("retry-after"),
-          contentType: res.headers.get("content-type"),
-        }),
-      );
       await res.body?.cancel();
       return { error: `http_${res.status}` };
     }
