@@ -179,10 +179,12 @@ function startDateValues(node: Json | null, html: string): string[] {
   return values.filter((v): v is string => typeof v === "string" && v.trim() !== "");
 }
 
-// Builds the event from a page. A page without a date is still an event (its start is null).
+// Builds the event from an event page. A page without a date is still an event (its start is null).
 // With several dates, the event starts at the next upcoming date and stays active until the last one.
-export function parseEvent(html: string, defaultTz: string, now: number): ParsedEvent {
+// Returns null when the page has no event data at all (JSON-LD Event or event meta tags).
+export function parseEvent(html: string, defaultTz: string, now: number): ParsedEvent | null {
   const node = extractJsonLdEvent(html);
+  if (!node && metaContent(html, "event:start_time") === null) return null;
   const text = visibleText(html);
 
   const times = [

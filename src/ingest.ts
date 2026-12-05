@@ -87,6 +87,10 @@ async function ingestUrl(
 export async function storePage(env: Env, page: PageResult): Promise<number | null> {
   const now = nowSec();
   const event = parseEvent(page.html, env.DEFAULT_TIMEZONE, now);
+  if (event === null) {
+    await recordStatus(env, page.url, page.hash, "not_event");
+    return null;
+  }
 
   let lat: number | null = null;
   let lng: number | null = null;
@@ -97,12 +101,15 @@ export async function storePage(env: Env, page: PageResult): Promise<number | nu
       lng = geo.lng;
     }
   }
-  if (lat === null && !event.isOnline) {
+  // An event with no location at all is assumed to be online. One with a location that
+  // could not be placed on the map is left out.
+  const isOnline = event.isOnline || event.venueText === null;
+  if (lat === null && !isOnline) {
     await recordStatus(env, page.url, page.hash, "no_location");
     return null;
   }
 
-  const isActive = event.endAt > now && (lat !== null || event.isOnline) ? 1 : 0;
+  const isActive = event.endAt > now && (lat !== null || isOnline) ? 1 : 0;
   await env.DB.prepare(
     `INSERT INTO events (source_url, title, description, start_at, end_at, venue_text, lat, lng, timezone,
                          registration_status, is_online, online_platform, is_active, extracted_by,
@@ -128,7 +135,7 @@ export async function storePage(env: Env, page: PageResult): Promise<number | nu
       lng,
       env.DEFAULT_TIMEZONE,
       event.registration,
-      event.isOnline ? 1 : 0,
+      isOnline ? 1 : 0,
       event.onlinePlatform,
       isActive,
       event.extractedBy,

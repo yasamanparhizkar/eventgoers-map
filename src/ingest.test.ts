@@ -160,3 +160,16 @@ test("an edit that drops a queued link also drops it from the retry queue", asyn
   await processMessage(env, message("sorry, ignore this"), true);
   assert.ok(sql.includes("DELETE FROM pending_messages WHERE chat_message_id = ?"), sql.join("\n"));
 });
+
+test("an event page with no location is stored as online", async () => {
+  const { env, sql } = fakeEnv({ noEvent: true });
+  const NO_LOCATION_PAGE = `<html><head><script type="application/ld+json">${JSON.stringify({
+    "@type": "Event",
+    name: "Virtual Coffee",
+    startDate: "2099-01-01T10:00:00Z",
+  })}</script></head><body>Join us</body></html>`;
+  mockFetch({ "https://example.com/coffee": NO_LOCATION_PAGE });
+  await processMessage(env, message("coffee: https://example.com/coffee"), false);
+  assert.equal(sql.some((s) => s.includes("INSERT INTO events")), true, sql.join("\n"));
+  assert.equal(sql.some((s) => s.includes("NOT NULL")), false);
+});
