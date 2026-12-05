@@ -64,3 +64,17 @@ export async function notifyOwner(env: Env, text: string): Promise<void> {
   if (!owner) throw new Error("group owner not found");
   await callTelegram(env, "sendMessage", { chat_id: owner.user.id, text });
 }
+
+// True when the user is a current member of the group (owner, admin or member).
+export async function isGroupMember(env: Env, userId: number): Promise<boolean> {
+  try {
+    const member = await callTelegram<{ status: string }>(env, "getChatMember", {
+      chat_id: env.GROUP_CHAT_ID,
+      user_id: userId,
+    });
+    return ["creator", "administrator", "member"].includes(member.status);
+  } catch {
+    // Telegram rejects unknown users; treat that as not a member.
+    return false;
+  }
+}
