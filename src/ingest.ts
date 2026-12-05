@@ -1,9 +1,10 @@
 import { geocode } from "./geocode.ts";
 import { parseEvent } from "./parse.ts";
 import { deleteEvents, enforceRetention } from "./retention.ts";
+import { forgetMessage, queueMessage, scheduleRetry, settleQueued } from "./retry-queue.ts";
 import { extractUrls, type TgMessage } from "./telegram.ts";
 import type { Env } from "./types.ts";
-import { fetchPage, isTransient, normalizeUrl, type FetchOutcome } from "./web.ts";
+import { fetchPage, isTransient, normalizeUrl, type FetchOutcome, type PageResult } from "./web.ts";
 import { nowSec, sleep } from "./util.ts";
 
 // Runs the ingestion pipeline for one group message (new or edited).
@@ -21,16 +22,24 @@ export async function processMessage(env: Env, msg: TgMessage, edited: boolean):
   }
   if (linked.size === 0 && !edited) return;
 
-  // On edit, drop links from this message to events it no longer mentions.
-  if (edited) await pruneLinks(env, msg.message_id, linked);
+  // On edit, drop links from this message to events and waiting pages it no longer mentions.
+  if (edited) {
+    await pruneLinks(env, msg.message_id, linked);
+    await forgetMessage(env, msg.message_id, keysOf(urls));
+  }
   await deleteOrphanEvents(env);
   await enforceRetention(env);
+}
+
+function keysOf(urls: string[]): string[] {
+  return urls.map((u) => normalizeUrl(u)?.toString()).filter((k): k is string => k !== undefined);
 }
 
 async function fetchWithRetry(raw: string, robots: Map<string, string[]>): Promise<FetchOutcome> {
   let outcome = await fetchPage(raw, robots);
   for (let attempt = 2; attempt <= 3; attempt++) {
-    if (!("error" in outcome) || !isTransient(outcome.error)) break;
+    // Rate limits are not retried now; the retry queue (retry.ts) handles them later.
+    if (!("error" in outcome) || !isTransient(outcome.error) || outcome.error === "http_429") break;
     await sleep(1_000 * 2 ** (attempt - 1));
     outcome = await fetchPage(raw, robots);
   }
@@ -50,8 +59,16 @@ async function ingestUrl(
   const outcome = await fetchWithRetry(raw, robots);
   if ("error" in outcome) {
     await recordStatus(env, key, null, outcome.error);
-    // A transient failure keeps the existing link, so a network blip never removes an event.
-    return isTransient(outcome.error) ? await eventIdBySource(env, key) : null;
+    if (!isTransient(outcome.error)) return null;
+    // A temporary failure keeps an existing event, so a network blip never removes it.
+    const existing = await eventIdBySource(env, key);
+    if (existing !== null) {
+      await linkMessage(env, existing, msg);
+      return existing;
+    }
+    // Otherwise the message waits in the retry queue until the page can be fetched.
+    if (await scheduleRetry(env, key, nowSec())) await queueMessage(env, key, msg.message_id, msg.date);
+    return null;
   }
 
   const page = outcome;
@@ -59,11 +76,15 @@ async function ingestUrl(
   const prior = await env.DB.prepare("SELECT content_hash FROM processed_urls WHERE url = ?")
     .bind(page.url)
     .first<{ content_hash: string | null }>();
-  if (existing !== null && !edited && prior?.content_hash === page.hash) {
-    await linkMessage(env, existing, msg);
-    return existing;
-  }
+  const unchanged = existing !== null && !edited && prior?.content_hash === page.hash;
+  const id = unchanged ? existing : await storePage(env, page);
+  await settleQueued(env, key, id);
+  if (id !== null) await linkMessage(env, id, msg);
+  return id;
+}
 
+// Parses a fetched page and stores it as an event when it qualifies. Returns the event id, or null.
+export async function storePage(env: Env, page: PageResult): Promise<number | null> {
   const parsed = parseEvent(page.html, env.DEFAULT_TIMEZONE);
   if ("problem" in parsed) {
     await recordStatus(env, page.url, page.hash, parsed.problem);
@@ -123,9 +144,7 @@ async function ingestUrl(
     .run();
 
   await recordStatus(env, page.url, page.hash, "ok");
-  const id = await eventIdBySource(env, page.url);
-  if (id !== null) await linkMessage(env, id, msg);
-  return id;
+  return eventIdBySource(env, page.url);
 }
 
 async function recordStatus(env: Env, url: string, hash: string | null, status: string): Promise<void> {
@@ -138,7 +157,7 @@ async function recordStatus(env: Env, url: string, hash: string | null, status: 
     .run();
 }
 
-async function eventIdBySource(env: Env, url: string): Promise<number | null> {
+export async function eventIdBySource(env: Env, url: string): Promise<number | null> {
   const row = await env.DB.prepare("SELECT id FROM events WHERE source_url = ?").bind(url).first<{ id: number }>();
   return row?.id ?? null;
 }
@@ -162,7 +181,7 @@ async function pruneLinks(env: Env, messageId: number, keep: Set<number>): Promi
   }
 }
 
-async function deleteOrphanEvents(env: Env): Promise<void> {
+export async function deleteOrphanEvents(env: Env): Promise<void> {
   const orphans = await env.DB.prepare(
     "SELECT id, source_url FROM events WHERE id NOT IN (SELECT event_id FROM event_messages)",
   ).all<{ id: number; source_url: string }>();

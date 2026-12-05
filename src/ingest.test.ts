@@ -9,6 +9,8 @@ interface FakeOptions {
   linkedEventIds?: number[];
   // Events left without any message link, as returned by the orphan query.
   orphanEventIds?: number[];
+  // When true, the page has no event row yet (the default fake pretends it exists).
+  noEvent?: boolean;
 }
 
 // Fake D1 that records every SQL statement it runs or batches.
@@ -35,7 +37,7 @@ function fakeEnv(opts: FakeOptions = {}): { env: Env; sql: string[] } {
         },
         async first() {
           sql.push(text);
-          if (text.includes("SELECT id FROM events WHERE source_url")) return { id: 7 };
+          if (text.includes("SELECT id FROM events WHERE source_url")) return opts.noEvent ? null : { id: 7 };
           return rowsFor(text)[0] ?? null;
         },
         async all() {
@@ -138,4 +140,23 @@ test("control: a new event page writes to the map", async () => {
   mockFetch({ "https://example.com/talk": EVENT_PAGE });
   await processMessage(env, message("talk: https://example.com/talk"), false);
   assert.equal(sql.some((s) => s.includes("INSERT INTO events")), true, sql.join("\n"));
+});
+
+test("a rate-limited event page is queued for retry, not stored", async () => {
+  const { env, sql } = fakeEnv({ noEvent: true });
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    if (String(input).endsWith("/robots.txt")) return new Response("", { status: 404 });
+    return new Response("slow down", { status: 429, headers: { "content-type": "text/html" } });
+  }) as typeof fetch;
+  await processMessage(env, message("talk: https://example.com/talk"), false);
+  assert.equal(sql.some((s) => s.startsWith("INSERT INTO events")), false, sql.join("\n"));
+  assert.equal(sql.some((s) => s.startsWith("INSERT OR IGNORE INTO pending_messages")), true, sql.join("\n"));
+  assert.equal(sql.some((s) => s.startsWith("UPDATE processed_urls SET attempts")), true, sql.join("\n"));
+});
+
+test("an edit that drops a queued link also drops it from the retry queue", async () => {
+  const { env, sql } = fakeEnv();
+  mockFetch({});
+  await processMessage(env, message("sorry, ignore this"), true);
+  assert.ok(sql.includes("DELETE FROM pending_messages WHERE chat_message_id = ?"), sql.join("\n"));
 });
