@@ -1,5 +1,6 @@
 import { eventsResponse } from "./api.ts";
 import { processMessage } from "./ingest.ts";
+import { retryDueUrls } from "./retry.ts";
 import { TILES_PATH, tilesResponse } from "./tiles.ts";
 import { extractUrls, type TgUpdate } from "./telegram.ts";
 import type { Env } from "./types.ts";
@@ -43,7 +44,12 @@ export default {
     return new Response("Not found", { status: 404 });
   },
 
-  async scheduled(_controller: ScheduledController, _env: Env): Promise<void> {
-    // Expiry and registration refresh arrive in Milestone 3.
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    // Retries pages that were rate limited. Expiry and registration refresh come in Milestone 3.
+    try {
+      await retryDueUrls(env, nowSec());
+    } catch (err) {
+      console.error("retry failed", err);
+    }
   },
 } satisfies ExportedHandler<Env>;

@@ -147,7 +147,7 @@ export async function storePage(env: Env, page: PageResult): Promise<number | nu
   return eventIdBySource(env, page.url);
 }
 
-async function recordStatus(env: Env, url: string, hash: string | null, status: string): Promise<void> {
+export async function recordStatus(env: Env, url: string, hash: string | null, status: string): Promise<void> {
   await env.DB.prepare(
     `INSERT INTO processed_urls (url, content_hash, status, checked_at) VALUES (?, ?, ?, ?)
      ON CONFLICT(url) DO UPDATE SET content_hash = excluded.content_hash,
