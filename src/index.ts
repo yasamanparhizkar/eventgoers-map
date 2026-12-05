@@ -1,7 +1,7 @@
 import { eventsResponse } from "./api.ts";
 import { processMessage } from "./ingest.ts";
 import { retryDueUrls } from "./retry.ts";
-import { handleSubmit } from "./submit.ts";
+import { handleManualEvent } from "./manual-event.ts";
 import { TILES_PATH, tilesResponse } from "./tiles.ts";
 import { extractUrls, type TgUpdate } from "./telegram.ts";
 import type { Env } from "./types.ts";
@@ -39,8 +39,8 @@ export default {
     if (request.method === "GET" && url.pathname === "/api/events") {
       return eventsResponse(request, env, nowSec());
     }
-    if (request.method === "POST" && url.pathname === "/api/submit") {
-      return handleSubmit(request, env, nowSec());
+    if (request.method === "POST" && url.pathname === "/api/events/manual") {
+      return handleManualEvent(request, env, nowSec());
     }
     if (request.method === "GET" && url.pathname === TILES_PATH) {
       return tilesResponse(request, env);
