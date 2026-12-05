@@ -5,3 +5,7 @@
 .wrangler/
 node_modules/
 .dev.vars
+
+# base map file
+*.pmtiles
+
