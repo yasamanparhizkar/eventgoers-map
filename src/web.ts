@@ -17,7 +17,8 @@ export interface PageError {
 export type FetchOutcome = PageResult | PageError;
 
 export function isTransient(error: string): boolean {
-  return error === "timeout" || error === "net_error" || error.startsWith("http_5");
+  // 429 (rate limited) is temporary too, so it must not remove an existing event.
+  return error === "timeout" || error === "net_error" || error === "http_429" || error.startsWith("http_5");
 }
 
 export function normalizeUrl(raw: string): URL | null {

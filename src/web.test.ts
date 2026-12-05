@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isPrivateHost, normalizeUrl, parseRobots } from "./web.ts";
+import { isPrivateHost, isTransient, normalizeUrl, parseRobots } from "./web.ts";
 
 test("normalizeUrl: strips tracking params and fragments", () => {
   const u = normalizeUrl("https://example.com/event?id=5&utm_source=tg&fbclid=abc#top");
@@ -39,4 +39,11 @@ test("parseRobots: collects Disallow rules for *", () => {
     Disallow: /tmp
   `);
   assert.deepEqual(rules, ["/admin", "/tmp"]);
+});
+
+test("isTransient: rate limits and server errors are retried, client errors are not", () => {
+  assert.equal(isTransient("http_429"), true);
+  assert.equal(isTransient("http_503"), true);
+  assert.equal(isTransient("http_404"), false);
+  assert.equal(isTransient("not_html"), false);
 });
