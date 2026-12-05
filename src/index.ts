@@ -1,7 +1,8 @@
+import { eventsResponse } from "./api.ts";
 import { processMessage } from "./ingest.ts";
 import { extractUrls, type TgUpdate } from "./telegram.ts";
 import type { Env } from "./types.ts";
-import { safeEqual } from "./util.ts";
+import { nowSec, safeEqual } from "./util.ts";
 
 async function handleWebhook(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const token = request.headers.get("X-Telegram-Bot-Api-Secret-Token") ?? "";
@@ -31,6 +32,9 @@ export default {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname === "/telegram/webhook") {
       return handleWebhook(request, env, ctx);
+    }
+    if (request.method === "GET" && url.pathname === "/api/events") {
+      return eventsResponse(request, env, nowSec());
     }
     return new Response("Not found", { status: 404 });
   },
