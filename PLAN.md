@@ -143,7 +143,11 @@ An event is **active** when `now < end_at` and (it has valid coordinates **or** 
 - Events beyond the 100 are deleted, along with their `event_messages`, `reports`, and `processed_urls` rows. The geocode cache is kept, since it is small.
 - **Active events are never deleted**, even if they are older than the 100 most recent (`now < end_at`). In that case the table holds more than 100 rows until those events end.
 - **Capacity warning:** when the number of active events reaches **95**, the owner is notified so the 100 cap can be raised. The notice is sent once each time the count crosses 95, not on every run. Delivery: a private bot message to the owner, which requires the owner to send `/start` to the bot once.
-- Retention counts every stored event, including expired and hidden ones.
+- Retention counts every stored event, including expired and hidden ones. Events added from the Mini App rank by their submission time (`submitted_at`).
+- **Events without a date** stay active for 30 days after the page was last parsed. **Events with several dates** start at the next upcoming date and stay active until the day after the last one.
+- **Events without a location** are treated as online. An event whose location is named but cannot be placed is left out, and the owner gets a private message so they can place it by hand.
+- **Pages that are not events** (no JSON-LD `Event` and no `event:start_time` tag) are ignored entirely.
+- **Rate-limited pages (HTTP 429)** are queued and retried after 10 minutes, 1 hour, and 6 hours, then dropped. Messages that linked them are attached to the event when a retry succeeds.
 - If a deleted link is posted again, it is processed as a new event.
 
 ## 4. Data model (D1)
@@ -165,6 +169,7 @@ CREATE TABLE events (
   online_platform    TEXT,                 -- 'zoom' | 'meet' | 'teams' | 'webex' | 'other' | NULL
   is_active          INTEGER NOT NULL DEFAULT 1,
   is_hidden          INTEGER NOT NULL DEFAULT 0,  -- set by admin via /hide, cleared via /unhide
+  submitted_at       INTEGER,              -- set when added from the Mini App; such events have no group message
   extracted_by       TEXT,                 -- 'jsonld' | 'meta' | 'time' | 'text'
   refreshed_at       INTEGER,              -- last time the page was re-fetched
   created_at         INTEGER NOT NULL,
@@ -245,6 +250,7 @@ Known limitations:
 - Start and end time, venue, registration status, platform, and source link are stored in the database (see 4) but are **not** shown in the side panel.
 - Tapping the event **name** opens `message_url` (the latest Telegram message for the event) with `Telegram.WebApp.openTelegramLink()`.
 - Hybrid events appear under the marker and under the online icon.
+- **Add event:** a button in the footer (inside Telegram only) opens a form. A pasted link goes through the same pipeline as a group post, but no message links it. Such events are kept until they expire or are removed, and their name is not clickable because there is no message to open. `POST /api/submit` checks the Mini App identity (`initData`) and group membership, and allows 20 submissions per user per hour.
 - **Reporting an issue:** long-press (about 1.5 s, configurable) on an event name to open a "Report an issue" action. Confirming sends `POST /api/events/:id/report`. A short "Thanks, reported" confirmation is shown. On desktop browsers, the `contextmenu` event opens the same action. No reason is asked in v1.
 
 **General**
@@ -308,6 +314,7 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 - Sanitize all event text before rendering (no raw HTML in the Mini App).
 - Respect `robots.txt` and rate-limit per domain. Use an identifiable User-Agent.
 - Treat scraped content as untrusted data.
+- The submit endpoint (`POST /api/submit`) validates `initData` the same way, checks group membership with `getChatMember`, and rate-limits per user.
 - The report endpoint validates the Telegram `initData` signature on the server, checks group membership with `getChatMember`, rate-limits per user, and rejects duplicate reports (see the `reports` table).
 - Store no personal data. Telegram data kept: message ids and the URLs they contain, and a salted hash of a reporter's id for duplicate checks. Sender names and raw user ids are not stored.
 - Open question (see 12): `GET /api/events` is public today, so anyone with the Mini App URL can read the group's events.
@@ -401,4 +408,7 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 | Shared locations | One marker per coordinate, listing its events in the side panel | Avoids stacked, unclickable pins |
 | Issue reports | Long-press event name, one report per user, no auto-hide | Owner reviews reports manually; avoids abuse by a single user |
 | Group size | Private group, ~450 members | Sizing for traffic and access control |
+| Undated and multi-date events | Shown on the map; undated ones stay active 30 days, multi-date ones until the last date | Owner's request; a missing date should not hide a real event |
+| Locationless events | Treated as online | Owner's request; an event with a location that can't be placed is still left out and the owner is told |
+| Add event from the Mini App | Group members can add a link without a group message; 20 per user per hour | Lets people add events without posting in the group; the group check keeps it closed to outsiders |
 | Storage retention | Keep the 100 most recent events, by latest post; never delete active events; warn the owner at 95 active events | Keeps D1 bounded without losing upcoming events; the warning lets the owner raise the cap before it matters |
