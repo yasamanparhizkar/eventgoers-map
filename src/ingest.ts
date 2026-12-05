@@ -2,7 +2,7 @@ import { geocode } from "./geocode.ts";
 import { parseEvent } from "./parse.ts";
 import { deleteEvents, enforceRetention } from "./retention.ts";
 import { forgetMessage, queueMessage, scheduleRetry, settleQueued } from "./retry-queue.ts";
-import { extractUrls, type TgMessage } from "./telegram.ts";
+import { extractUrls, notifyOwner, type TgMessage } from "./telegram.ts";
 import type { Env } from "./types.ts";
 import { fetchPage, isTransient, normalizeUrl, type FetchOutcome, type PageResult } from "./web.ts";
 import { nowSec, sleep } from "./util.ts";
@@ -105,7 +105,10 @@ export async function storePage(env: Env, page: PageResult): Promise<number | nu
   // could not be placed on the map is left out.
   const isOnline = event.isOnline || event.venueText === null;
   if (lat === null && !isOnline) {
+    const before = await statusOf(env, page.url);
     await recordStatus(env, page.url, page.hash, "no_location");
+    // Tell the owner once, when the event is first left out, so they can place it by hand.
+    if (before !== "no_location") await tellOwnerUnplaced(env, event.title, event.venueText, page.url);
     return null;
   }
 
@@ -147,6 +150,22 @@ export async function storePage(env: Env, page: PageResult): Promise<number | nu
 
   await recordStatus(env, page.url, page.hash, "ok");
   return eventIdBySource(env, page.url);
+}
+
+async function statusOf(env: Env, url: string): Promise<string | null> {
+  const row = await env.DB.prepare("SELECT status FROM processed_urls WHERE url = ?")
+    .bind(url)
+    .first<{ status: string }>();
+  return row?.status ?? null;
+}
+
+async function tellOwnerUnplaced(env: Env, title: string | null, venue: string | null, url: string): Promise<void> {
+  const text = `Eventgoers Map left out an event because its location could not be found on the map.\n\n${title ?? url}\nLocation: ${venue ?? "(none)"}\n${url}`;
+  try {
+    await notifyOwner(env, text);
+  } catch (err) {
+    console.error("unplaced-event notice failed", err);
+  }
 }
 
 export async function recordStatus(env: Env, url: string, hash: string | null, status: string): Promise<void> {

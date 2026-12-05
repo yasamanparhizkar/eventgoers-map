@@ -173,3 +173,33 @@ test("an event page with no location is stored as online", async () => {
   assert.equal(sql.some((s) => s.includes("INSERT INTO events")), true, sql.join("\n"));
   assert.equal(sql.some((s) => s.includes("NOT NULL")), false);
 });
+
+test("an event whose location cannot be placed notifies the owner", async () => {
+  const { env } = fakeEnv({ noEvent: true });
+  const PHYSICAL_PAGE = `<html><head><script type="application/ld+json">${JSON.stringify({
+    "@type": "Event",
+    name: "Hidden Hall Talk",
+    startDate: "2099-01-01T10:00:00Z",
+    location: { "@type": "Place", name: "Somewhere Hall" },
+  })}</script></head><body>Join us</body></html>`;
+  const sent: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/robots.txt")) return new Response("", { status: 404 });
+    if (url.includes("nominatim")) return new Response("[]", { headers: { "content-type": "application/json" } });
+    if (url.includes("api.telegram.org")) {
+      if (url.endsWith("/getChatAdministrators")) {
+        return Response.json({ ok: true, result: [{ status: "creator", user: { id: 99 } }] });
+      }
+      if (url.endsWith("/sendMessage")) sent.push(String(init?.body));
+      return Response.json({ ok: true, result: {} });
+    }
+    if (url === "https://example.com/hall") {
+      return new Response(PHYSICAL_PAGE, { headers: { "content-type": "text/html" } });
+    }
+    return new Response("", { status: 404 });
+  }) as typeof fetch;
+  await processMessage(env, message("talk: https://example.com/hall"), false);
+  assert.equal(sent.length, 1, sent.join("\n"));
+  assert.match(sent[0], /Somewhere Hall/);
+});
