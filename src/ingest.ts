@@ -152,7 +152,7 @@ export async function storePage(env: Env, page: PageResult): Promise<number | nu
   return eventIdBySource(env, page.url);
 }
 
-async function statusOf(env: Env, url: string): Promise<string | null> {
+export async function statusOf(env: Env, url: string): Promise<string | null> {
   const row = await env.DB.prepare("SELECT status FROM processed_urls WHERE url = ?")
     .bind(url)
     .first<{ status: string }>();
@@ -204,7 +204,8 @@ async function pruneLinks(env: Env, messageId: number, keep: Set<number>): Promi
 
 export async function deleteOrphanEvents(env: Env): Promise<void> {
   const orphans = await env.DB.prepare(
-    "SELECT id, source_url FROM events WHERE id NOT IN (SELECT event_id FROM event_messages)",
+    // Events added from the Mini App have no group message, so they are not orphans.
+    "SELECT id, source_url FROM events WHERE submitted_at IS NULL AND id NOT IN (SELECT event_id FROM event_messages)",
   ).all<{ id: number; source_url: string }>();
   await deleteEvents(env, orphans.results);
 }

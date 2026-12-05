@@ -70,7 +70,7 @@ export async function enforceRetention(env: Env): Promise<void> {
        SELECT e.id, e.source_url,
               (e.end_at > ? AND e.is_hidden = 0 AND (e.lat IS NOT NULL OR e.is_online = 1)) AS is_act,
               ROW_NUMBER() OVER (
-                ORDER BY (SELECT MAX(m.posted_at) FROM event_messages m WHERE m.event_id = e.id) DESC
+                ORDER BY COALESCE((SELECT MAX(m.posted_at) FROM event_messages m WHERE m.event_id = e.id), e.submitted_at) DESC
               ) AS rn
        FROM events e
      )
