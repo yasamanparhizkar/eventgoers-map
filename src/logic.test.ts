@@ -52,3 +52,11 @@ test("formatAgo reads naturally at each scale", () => {
   assert.equal(formatAgo(25), "25 s ago");
   assert.equal(formatAgo(130), "2 min ago");
 });
+
+test("undated events sort after dated ones in the online list", () => {
+  const list = onlineEvents([
+    { id: 1, start_at: null, is_online: true, registration_status: "open", lat: null, lng: null },
+    { id: 2, start_at: 500, is_online: true, registration_status: "open", lat: null, lng: null },
+  ]);
+  assert.deepEqual(list.map((e: Ev) => e.id), [2, 1]);
+});

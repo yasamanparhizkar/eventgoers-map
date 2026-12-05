@@ -49,7 +49,7 @@ export async function loadActiveEvents(env: Env, now: number): Promise<ApiEvent[
       WHERE e.is_hidden = 0
         AND e.end_at > ?
         AND (e.is_online = 1 OR (e.lat IS NOT NULL AND e.lng IS NOT NULL))
-      ORDER BY e.start_at`,
+      ORDER BY e.start_at IS NULL, e.start_at`,
   )
     .bind(now)
     .all<EventRow>();

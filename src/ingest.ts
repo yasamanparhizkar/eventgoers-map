@@ -85,12 +85,8 @@ async function ingestUrl(
 
 // Parses a fetched page and stores it as an event when it qualifies. Returns the event id, or null.
 export async function storePage(env: Env, page: PageResult): Promise<number | null> {
-  const parsed = parseEvent(page.html, env.DEFAULT_TIMEZONE);
-  if ("problem" in parsed) {
-    await recordStatus(env, page.url, page.hash, parsed.problem);
-    return null;
-  }
-  const event = parsed.event;
+  const now = nowSec();
+  const event = parseEvent(page.html, env.DEFAULT_TIMEZONE, now);
 
   let lat: number | null = null;
   let lng: number | null = null;
@@ -106,7 +102,6 @@ export async function storePage(env: Env, page: PageResult): Promise<number | nu
     return null;
   }
 
-  const now = nowSec();
   const isActive = event.endAt > now && (lat !== null || event.isOnline) ? 1 : 0;
   await env.DB.prepare(
     `INSERT INTO events (source_url, title, description, start_at, end_at, venue_text, lat, lng, timezone,

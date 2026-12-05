@@ -6,7 +6,7 @@ export type OnlinePlatform = "zoom" | "meet" | "teams" | "webex" | "other";
 export interface ParsedEvent {
   title: string | null;
   description: string | null;
-  startAt: number; // unix seconds, UTC
+  startAt: number | null; // unix seconds, UTC; null when the page gives no date
   endAt: number; // unix seconds, UTC
   venueText: string | null;
   geocodeQuery: string | null;
@@ -16,11 +16,13 @@ export interface ParsedEvent {
   extractedBy: "jsonld" | "meta";
 }
 
-export type ParseResult = { event: ParsedEvent } | { problem: "no_date" };
 
 type Json = Record<string, any>;
 
 const DAY_SECONDS = 86_400;
+
+// A page without a date stays on the map for this long after it was last fetched.
+export const UNDATED_TTL_S = 30 * DAY_SECONDS;
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 const toArray = (v: unknown): unknown[] => (Array.isArray(v) ? v : v == null ? [] : [v]);
@@ -167,33 +169,55 @@ function locationOf(node: Json | null): { venueText: string | null } {
   return { venueText: null };
 }
 
-export function parseEvent(html: string, defaultTz: string): ParseResult {
+// Every start date the page gives: the event's own, sub-events (a series), and the meta tag.
+function startDateValues(node: Json | null, html: string): string[] {
+  const values: unknown[] = [
+    ...toArray(node?.startDate),
+    ...toArray(node?.subEvent).flatMap((sub) => toArray((sub as Json | null)?.startDate)),
+    metaContent(html, "event:start_time"),
+  ];
+  return values.filter((v): v is string => typeof v === "string" && v.trim() !== "");
+}
+
+// Builds the event from a page. A page without a date is still an event (its start is null).
+// With several dates, the event starts at the next upcoming date and stays active until the last one.
+export function parseEvent(html: string, defaultTz: string, now: number): ParsedEvent {
   const node = extractJsonLdEvent(html);
   const text = visibleText(html);
 
-  const startRaw = str(node?.startDate) ?? metaContent(html, "event:start_time");
-  const startAt = startRaw ? parseDate(startRaw, defaultTz) : null;
-  if (startAt === null) return { problem: "no_date" };
+  const times = [
+    ...new Set(
+      startDateValues(node, html)
+        .map((v) => parseDate(v, defaultTz))
+        .filter((t): t is number => t !== null),
+    ),
+  ].sort((a, b) => a - b);
 
-  const endRaw = str(node?.endDate);
-  const parsedEnd = endRaw ? parseDate(endRaw, defaultTz) : null;
-  const endAt = parsedEnd !== null && parsedEnd > startAt ? parsedEnd : startAt + DAY_SECONDS;
+  let startAt: number | null = null;
+  let endAt: number;
+  if (times.length === 0) {
+    endAt = now + UNDATED_TTL_S;
+  } else {
+    startAt = times.find((t) => t >= now) ?? times[times.length - 1];
+    const lastStart = times[times.length - 1];
+    const endRaw = str(node?.endDate);
+    const parsedEnd = endRaw ? parseDate(endRaw, defaultTz) : null;
+    endAt = parsedEnd !== null && parsedEnd > lastStart ? parsedEnd : lastStart + DAY_SECONDS;
+  }
 
   const { venueText } = locationOf(node);
   const { isOnline, onlinePlatform } = detectOnline(node, html);
 
   return {
-    event: {
-      title: str(node?.name) ?? metaContent(html, "og:title") ?? titleTag(html),
-      description: str(node?.description) ?? metaContent(html, "og:description"),
-      startAt,
-      endAt,
-      venueText,
-      geocodeQuery: venueText,
-      registration: registrationFrom(node?.offers, text),
-      isOnline,
-      onlinePlatform,
-      extractedBy: node ? "jsonld" : "meta",
-    },
+    title: str(node?.name) ?? metaContent(html, "og:title") ?? titleTag(html),
+    description: str(node?.description) ?? metaContent(html, "og:description"),
+    startAt,
+    endAt,
+    venueText,
+    geocodeQuery: venueText,
+    registration: registrationFrom(node?.offers, text),
+    isOnline,
+    onlinePlatform,
+    extractedBy: node ? "jsonld" : "meta",
   };
 }

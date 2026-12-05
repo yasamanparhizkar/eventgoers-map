@@ -10,8 +10,11 @@ export function colorFor(events) {
   return events.length > 0 && events.every(isGrey) ? "grey" : "blue";
 }
 
+// Undated events (start_at null) sort after dated ones.
 export function byStart(a, b) {
-  return (a.start_at ?? 0) - (b.start_at ?? 0);
+  const x = a.start_at ?? Infinity;
+  const y = b.start_at ?? Infinity;
+  return x === y ? 0 : x < y ? -1 : 1;
 }
 
 // Events at the same coordinates (5 decimals, about 1 m) share one marker.
