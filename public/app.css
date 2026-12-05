@@ -1,0 +1,179 @@
+:root {
+  --bg: #ffffff;
+  --text: #111111;
+  --hint: #6b7280;
+  --button: #2481cc;
+  --blue: #2563eb;
+  --grey: #9ca3af;
+  --line: rgba(0, 0, 0, 0.12);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+body { display: flex; flex-direction: column; }
+
+.wrap { position: relative; flex: 1; min-height: 0; }
+#map { position: absolute; inset: 0; }
+
+/* Online events button, top-left */
+.online-btn {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 2;
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 22px;
+  color: #fff;
+  background: var(--grey);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.online-btn[data-color="blue"] { background: var(--blue); }
+
+.badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #fff;
+  color: #111;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+/* Markers: one per location */
+.marker {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--blue);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+}
+.marker[data-color="grey"] { background: var(--grey); }
+
+/* Legend, bottom-left of the map */
+.legend {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #111;
+  font-size: 12px;
+}
+.dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+.dot.blue { background: var(--blue); }
+.dot.grey { background: var(--grey); }
+
+/* Side panel: beside the map on wide screens, a bottom sheet on narrow ones */
+.panel {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.2);
+}
+.panel[hidden] { display: none; }
+@media (max-width: 700px) {
+  .panel { left: 0; right: 0; bottom: 0; max-height: 50%; border-radius: 16px 16px 0 0; }
+}
+@media (min-width: 701px) {
+  .panel { top: 0; right: 0; bottom: 0; width: 340px; }
+}
+
+.panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.panel h2 { margin: 0; font-size: 16px; }
+.close {
+  border: none;
+  background: none;
+  color: inherit;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+.panel ul { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
+
+/* Entries show only the event name; long names wrap */
+.entry {
+  display: block;
+  width: 100%;
+  padding: 14px;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.entry:disabled { color: var(--hint); cursor: default; }
+
+/* Footer */
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  color: var(--hint);
+  font-size: 12px;
+  background: var(--bg);
+}
+.support {
+  padding: 6px 10px;
+  border: none;
+  border-radius: 8px;
+  background: var(--button);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}

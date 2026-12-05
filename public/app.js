@@ -1,0 +1,221 @@
+import { byStart, colorFor, formatAgo, groupByLocation, onlineEvents } from "./logic.js";
+
+const POLL_MS = 25_000;
+const SUPPORT_URL = "https://ko-fi.com/yasamanp";
+const TORONTO = [-79.3832, 43.6532];
+
+const tg = window.Telegram?.WebApp;
+const $ = (id) => document.getElementById(id);
+
+// State from the last successful poll. The panel is re-rendered from it on every poll.
+const state = { events: [], groups: [], updatedAt: null };
+// What the side panel shows: { type: "online" } or { type: "group", key }, or null when closed.
+let panelState = null;
+
+// Telegram: match the app's colors to the user's theme.
+if (tg) {
+  tg.ready();
+  tg.expand();
+  const p = tg.themeParams ?? {};
+  const root = document.documentElement.style;
+  if (p.bg_color) root.setProperty("--bg", p.bg_color);
+  if (p.text_color) root.setProperty("--text", p.text_color);
+  if (p.hint_color) root.setProperty("--hint", p.hint_color);
+  if (p.button_color) root.setProperty("--button", p.button_color);
+}
+
+// Basemap: Protomaps extract served from R2 through this Worker.
+const protocol = new pmtiles.Protocol();
+maplibregl.addProtocol("pmtiles", protocol.tile);
+
+const map = new maplibregl.Map({
+  container: "map",
+  style: basemapStyle(),
+  center: TORONTO,
+  zoom: 11,
+  attributionControl: { compact: true },
+});
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+map.on("error", (e) => console.error("map error", e.error));
+
+function basemapStyle() {
+  return {
+    version: 8,
+    glyphs: "https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf",
+    sources: {
+      basemap: {
+        type: "vector",
+        url: `pmtiles://${location.origin}/tiles/toronto.pmtiles`,
+        attribution:
+          '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · <a href="https://protomaps.com">Protomaps</a>',
+      },
+    },
+    layers: [
+      { id: "background", type: "background", paint: { "background-color": "#f2efe9" } },
+      { id: "water", type: "fill", source: "basemap", "source-layer": "water", paint: { "fill-color": "#a6cbe3" } },
+      {
+        id: "parks",
+        type: "fill",
+        source: "basemap",
+        "source-layer": "landuse",
+        filter: ["==", ["get", "kind"], "park"],
+        paint: { "fill-color": "#cde7b0" },
+      },
+      {
+        id: "roads",
+        type: "line",
+        source: "basemap",
+        "source-layer": "roads",
+        paint: {
+          "line-color": "#ffffff",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 8, 0.3, 14, 4],
+        },
+      },
+      {
+        id: "place-labels",
+        type: "symbol",
+        source: "basemap",
+        "source-layer": "places",
+        minzoom: 12,
+        layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"], "text-size": 12 },
+        paint: { "text-color": "#333333", "text-halo-color": "#ffffff", "text-halo-width": 1 },
+      },
+    ],
+  };
+}
+
+// Markers: one per location, updated in place on each poll.
+const markers = new Map(); // location key -> { el, marker }
+
+function renderMarkers() {
+  const seen = new Set();
+  for (const group of state.groups) {
+    seen.add(group.key);
+    let entry = markers.get(group.key);
+    if (!entry) {
+      const el = document.createElement("button");
+      el.className = "marker";
+      el.addEventListener("click", () => openPanel({ type: "group", key: group.key }));
+      const marker = new maplibregl.Marker({ element: el }).setLngLat([group.lng, group.lat]).addTo(map);
+      entry = { el, marker };
+      markers.set(group.key, entry);
+    }
+    entry.el.dataset.color = group.color;
+    entry.el.textContent = group.events.length > 1 ? String(group.events.length) : "";
+    entry.el.setAttribute("aria-label", `${group.events.length} event(s) here`);
+  }
+  for (const [key, entry] of markers) {
+    if (!seen.has(key)) {
+      entry.marker.remove();
+      markers.delete(key);
+    }
+  }
+}
+
+function renderOnlineButton() {
+  const online = onlineEvents(state.events);
+  const btn = $("online-btn");
+  btn.dataset.color = online.length > 0 ? colorFor(online) : "grey";
+  $("online-count").textContent = String(online.length);
+}
+
+// Side panel
+function openPanel(next) {
+  const same = panelState && next && panelState.type === next.type && panelState.key === next.key;
+  panelState = same ? null : next;
+  renderPanel();
+}
+
+function renderPanel() {
+  const panel = $("panel");
+  if (!panelState) {
+    panel.hidden = true;
+    return;
+  }
+  let events;
+  let title;
+  if (panelState.type === "online") {
+    events = onlineEvents(state.events);
+    title = events.length ? `Online events (${events.length})` : "No online events now";
+  } else {
+    const group = state.groups.find((g) => g.key === panelState.key);
+    events = group ? [...group.events].sort(byStart) : [];
+    title = events.length ? `Events here (${events.length})` : "These events have ended";
+  }
+  $("panel-title").textContent = title;
+  $("panel-list").replaceChildren(...events.map(entryElement));
+  panel.hidden = false;
+}
+
+function entryElement(event) {
+  const li = document.createElement("li");
+  const btn = document.createElement("button");
+  btn.className = "entry";
+  btn.textContent = event.title || "Untitled event";
+  btn.disabled = !event.message_url;
+  btn.addEventListener("click", () => openMessage(event.message_url));
+  li.append(btn);
+  return li;
+}
+
+// Opens the latest Telegram message for an event. Only group members can open it.
+function openMessage(url) {
+  if (!url) return;
+  if (tg && url.startsWith("https://t.me/")) tg.openTelegramLink(url);
+  else window.open(url, "_blank", "noopener");
+}
+
+$("online-btn").addEventListener("click", () => openPanel({ type: "online" }));
+$("panel-close").addEventListener("click", () => {
+  panelState = null;
+  renderPanel();
+});
+$("support").addEventListener("click", () => {
+  if (tg) tg.openLink(SUPPORT_URL);
+  else window.open(SUPPORT_URL, "_blank", "noopener");
+});
+
+// Polling: every 25 s while the app is visible.
+async function refresh() {
+  try {
+    const res = await fetch("/api/events", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    state.events = data.events;
+    state.groups = groupByLocation(data.events);
+    state.updatedAt = Date.now();
+    renderMarkers();
+    renderOnlineButton();
+    renderPanel();
+  } catch (err) {
+    console.error("refresh failed", err);
+    $("status").textContent = "Could not load events. Retrying…";
+  }
+}
+
+function showAge() {
+  if (state.updatedAt === null) return;
+  const seconds = Math.round((Date.now() - state.updatedAt) / 1000);
+  $("status").textContent = `Updated ${formatAgo(seconds)}`;
+}
+
+let timer = null;
+function startPolling() {
+  if (timer === null) timer = setInterval(refresh, POLL_MS);
+}
+function stopPolling() {
+  clearInterval(timer);
+  timer = null;
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    stopPolling();
+  } else {
+    refresh();
+    startPolling();
+  }
+});
+
+refresh();
+startPolling();
+setInterval(showAge, 1000);
