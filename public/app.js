@@ -198,6 +198,43 @@ function openMessage(url) {
   else window.open(url, "_blank", "noopener");
 }
 
+// Add event: only inside Telegram, where the signed identity is available.
+if (tg?.initData) $("add-event").hidden = false;
+$("add-event").addEventListener("click", () => {
+  $("add-form").hidden = false;
+  $("add-url").focus();
+});
+$("add-close").addEventListener("click", () => {
+  $("add-form").hidden = true;
+});
+$("add-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const message = $("add-message");
+  const button = $("add-submit");
+  button.disabled = true;
+  message.textContent = "Checking the link…";
+  try {
+    const res = await fetch("/api/submit", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `tma ${tg.initData}` },
+      body: JSON.stringify({ url: $("add-url").value.trim() }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      message.textContent = `Added: ${data.title ?? "event"}`;
+      $("add-url").value = "";
+      refresh();
+    } else {
+      message.textContent = data.message ?? `Could not add the link (${res.status}).`;
+    }
+  } catch (err) {
+    console.error("submit failed", err);
+    message.textContent = "Could not reach the server. Try again.";
+  } finally {
+    button.disabled = false;
+  }
+});
+
 $("online-btn").addEventListener("click", () => openPanel({ type: "online" }));
 $("panel-close").addEventListener("click", () => {
   panelState = null;

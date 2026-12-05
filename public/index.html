@@ -34,11 +34,27 @@
       </header>
       <ul id="panel-list"></ul>
     </aside>
+
+    <form id="add-form" class="panel add-form" hidden>
+      <header>
+        <h2>Add an event</h2>
+        <button type="button" id="add-close" class="close" aria-label="Close">&times;</button>
+      </header>
+      <div class="form-body">
+        <p class="hint">Paste the event page link. It goes on the map without posting in the group.</p>
+        <input id="add-url" type="url" inputmode="url" placeholder="https://" required>
+        <button type="submit" id="add-submit" class="support">Add to map</button>
+        <p id="add-message" class="hint" role="status"></p>
+      </div>
+    </form>
   </div>
 
   <footer class="bar">
     <span id="status">Loading events…</span>
-    <button id="support" class="support">Support this map ☕</button>
+    <span class="bar-buttons">
+      <button id="add-event" class="support" hidden>+ Add event</button>
+      <button id="support" class="support">Support this map ☕</button>
+    </span>
   </footer>
 
   <script type="module" src="/app.js"></script>
