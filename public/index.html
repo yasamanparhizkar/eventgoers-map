@@ -41,8 +41,22 @@
         <button type="button" id="add-close" class="close" aria-label="Close">&times;</button>
       </header>
       <div class="form-body">
-        <p class="hint">Paste the event page link. It goes on the map without posting in the group.</p>
-        <input id="add-url" type="url" inputmode="url" placeholder="https://" required>
+        <p class="hint">For events the map can't read from their page. Added events show on the map without a group message.</p>
+        <label>Title
+          <input id="add-title" type="text" maxlength="120" required>
+        </label>
+        <label class="check">
+          <input id="add-online" type="checkbox"> Online (no location)
+        </label>
+        <label id="add-location-row">Location
+          <input id="add-location" type="text" maxlength="200" placeholder="Street address or venue, Toronto">
+        </label>
+        <label>Starts
+          <input id="add-start" type="datetime-local" required>
+        </label>
+        <label>Ends (optional)
+          <input id="add-end" type="datetime-local">
+        </label>
         <button type="submit" id="add-submit" class="support">Add to map</button>
         <p id="add-message" class="hint" role="status"></p>
       </div>

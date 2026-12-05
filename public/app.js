@@ -207,22 +207,35 @@ $("add-event").addEventListener("click", () => {
 $("add-close").addEventListener("click", () => {
   $("add-form").hidden = true;
 });
+// Online events have no location, so the location field is hidden for them.
+$("add-online").addEventListener("change", () => {
+  $("add-location-row").hidden = $("add-online").checked;
+});
+
 $("add-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const message = $("add-message");
   const button = $("add-submit");
+  const online = $("add-online").checked;
   button.disabled = true;
-  message.textContent = "Checking the link…";
+  message.textContent = "Adding…";
   try {
-    const res = await fetch("/api/submit", {
+    const res = await fetch("/api/events/manual", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `tma ${tg.initData}` },
-      body: JSON.stringify({ url: $("add-url").value.trim() }),
+      body: JSON.stringify({
+        title: $("add-title").value.trim(),
+        online,
+        location: online ? "" : $("add-location").value.trim(),
+        start: $("add-start").value,
+        end: $("add-end").value,
+      }),
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
       message.textContent = `Added: ${data.title ?? "event"}`;
-      $("add-url").value = "";
+      $("add-form").reset();
+      $("add-location-row").hidden = false;
       refresh();
     } else {
       message.textContent = data.message ?? `Could not add the link (${res.status}).`;

@@ -250,7 +250,7 @@ Known limitations:
 - Start and end time, venue, registration status, platform, and source link are stored in the database (see 4) but are **not** shown in the side panel.
 - Tapping the event **name** opens `message_url` (the latest Telegram message for the event) with `Telegram.WebApp.openTelegramLink()`.
 - Hybrid events appear under the marker and under the online icon.
-- **Add event:** a button in the footer (inside Telegram only) opens a form. A pasted link goes through the same pipeline as a group post, but no message links it. Such events are kept until they expire or are removed, and their name is not clickable because there is no message to open. `POST /api/submit` checks the Mini App identity (`initData`) and group membership, and allows 20 submissions per user per hour.
+- **Add event:** a button in the footer (inside Telegram only) opens a form for manual entry: title, location (or Online), start, and optional end. It is a fallback for pages the parser can't read. The location is geocoded; an unknown place is refused so the user can refine it. Such events have no group message, so their name is not clickable. They are kept until they expire or are removed. `POST /api/events/manual` checks the Mini App identity (`initData`) and group membership, and allows 20 submissions per user per hour.
 - **Reporting an issue:** long-press (about 1.5 s, configurable) on an event name to open a "Report an issue" action. Confirming sends `POST /api/events/:id/report`. A short "Thanks, reported" confirmation is shown. On desktop browsers, the `contextmenu` event opens the same action. No reason is asked in v1.
 
 **General**
@@ -314,7 +314,7 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 - Sanitize all event text before rendering (no raw HTML in the Mini App).
 - Respect `robots.txt` and rate-limit per domain. Use an identifiable User-Agent.
 - Treat scraped content as untrusted data.
-- The submit endpoint (`POST /api/submit`) validates `initData` the same way, checks group membership with `getChatMember`, and rate-limits per user.
+- The manual-event endpoint (`POST /api/events/manual`) validates `initData` the same way, checks group membership with `getChatMember`, and rate-limits per user.
 - The report endpoint validates the Telegram `initData` signature on the server, checks group membership with `getChatMember`, rate-limits per user, and rejects duplicate reports (see the `reports` table).
 - Store no personal data. Telegram data kept: message ids and the URLs they contain, and a salted hash of a reporter's id for duplicate checks. Sender names and raw user ids are not stored.
 - Open question (see 12): `GET /api/events` is public today, so anyone with the Mini App URL can read the group's events.
@@ -410,5 +410,5 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 | Group size | Private group, ~450 members | Sizing for traffic and access control |
 | Undated and multi-date events | Shown on the map; undated ones stay active 30 days, multi-date ones until the last date | Owner's request; a missing date should not hide a real event |
 | Locationless events | Treated as online | Owner's request; an event with a location that can't be placed is still left out and the owner is told |
-| Add event from the Mini App | Group members can add a link without a group message; 20 per user per hour | Lets people add events without posting in the group; the group check keeps it closed to outsiders |
+| Add event from the Mini App | Group members enter the event by hand (title, location, dates) without a group message; 20 per user per hour | Fallback for pages the parser can't read; the group check keeps it closed to outsiders |
 | Storage retention | Keep the 100 most recent events, by latest post; never delete active events; warn the owner at 95 active events | Keeps D1 bounded without losing upcoming events; the warning lets the owner raise the cap before it matters |
