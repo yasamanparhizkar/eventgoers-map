@@ -80,6 +80,39 @@ function basemapStyle() {
         layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"], "text-size": 12 },
         paint: { "text-color": "#333333", "text-halo-color": "#ffffff", "text-halo-width": 1 },
       },
+      {
+        // Street names, placed along the line of the road.
+        id: "road-labels",
+        type: "symbol",
+        source: "basemap",
+        "source-layer": "roads",
+        minzoom: 13,
+        layout: {
+          "symbol-placement": "line",
+          "text-field": ["get", "name"],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": 11,
+          "text-max-angle": 30,
+        },
+        paint: { "text-color": "#444444", "text-halo-color": "#ffffff", "text-halo-width": 1.5 },
+      },
+      {
+        // Named buildings and businesses (the basemap has no building names on its own).
+        id: "poi-labels",
+        type: "symbol",
+        source: "basemap",
+        "source-layer": "pois",
+        minzoom: 15,
+        layout: {
+          "text-field": ["get", "name"],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": 11,
+          "text-anchor": "top",
+          "text-offset": [0, 0.6],
+          "text-optional": true,
+        },
+        paint: { "text-color": "#555555", "text-halo-color": "#ffffff", "text-halo-width": 1 },
+      },
     ],
   };
 }
