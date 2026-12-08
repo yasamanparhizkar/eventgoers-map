@@ -1,5 +1,6 @@
 import { eventsResponse } from "./api.ts";
 import { processMessage } from "./ingest.ts";
+import { refreshDueEvents, markActive } from "./refresh.ts";
 import { retryDueUrls } from "./retry.ts";
 import { handleManualEvent } from "./manual-event.ts";
 import { TILES_PATH, tilesResponse } from "./tiles.ts";
@@ -49,11 +50,14 @@ export default {
   },
 
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
-    // Retries pages that were rate limited. Expiry and registration refresh come in Milestone 3.
+    // Every run: retry rate-limited pages, re-check upcoming events, and update active flags.
+    const now = nowSec();
     try {
-      await retryDueUrls(env, nowSec());
+      await retryDueUrls(env, now);
+      await refreshDueEvents(env, now);
+      await markActive(env, now);
     } catch (err) {
-      console.error("retry failed", err);
+      console.error("scheduled job failed", err);
     }
   },
 } satisfies ExportedHandler<Env>;
