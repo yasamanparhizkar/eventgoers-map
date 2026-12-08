@@ -180,15 +180,66 @@ function renderPanel() {
   panel.hidden = false;
 }
 
+// Long-press (about 1.5 s) on an entry offers to report the event. Inside Telegram only.
+const LONG_PRESS_MS = 1500;
+
 function entryElement(event) {
   const li = document.createElement("li");
   const btn = document.createElement("button");
   btn.className = "entry";
   btn.textContent = event.title || "Untitled event";
-  btn.disabled = !event.message_url;
-  btn.addEventListener("click", () => openMessage(event.message_url));
+  // aria-disabled rather than disabled, so long-press still works on entries without a message.
+  btn.setAttribute("aria-disabled", String(!event.message_url));
+  let timer = null;
+  let longPressed = false;
+  btn.addEventListener("click", () => {
+    if (longPressed) return;
+    openMessage(event.message_url);
+  });
+  if (tg?.initData) {
+    btn.addEventListener("pointerdown", () => {
+      longPressed = false;
+      timer = setTimeout(() => {
+        longPressed = true;
+        reportEvent(event);
+      }, LONG_PRESS_MS);
+    });
+    for (const type of ["pointerup", "pointerleave", "pointercancel"]) {
+      btn.addEventListener(type, () => clearTimeout(timer));
+    }
+    // Desktop: right-click offers the same report.
+    btn.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      reportEvent(event);
+    });
+  }
   li.append(btn);
   return li;
+}
+
+async function reportEvent(event) {
+  const question = `Report "${event.title ?? "this event"}" as having a problem?`;
+  const confirmed = await new Promise((resolve) => {
+    if (tg?.showConfirm) tg.showConfirm(question, resolve);
+    else resolve(window.confirm(question));
+  });
+  if (!confirmed) return;
+  let text;
+  try {
+    const res = await fetch(`/api/events/${event.id}/report`, {
+      method: "POST",
+      headers: { authorization: `tma ${tg.initData}` },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) text = data.duplicate ? "You already reported this event." : "Thanks, reported.";
+    else if (data.error === "not_a_member") text = "Only group members can report events.";
+    else text = "Could not send the report. Try again.";
+  } catch (err) {
+    console.error("report failed", err);
+    text = "Could not reach the server. Try again.";
+  }
+  if (tg?.showAlert) tg.showAlert(text);
+  else window.alert(text);
 }
 
 // Opens the latest Telegram message for an event. Only group members can open it.

@@ -153,7 +153,8 @@ body { display: flex; flex-direction: column; }
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.entry:disabled { color: var(--hint); cursor: default; }
+.entry[aria-disabled="true"] { color: var(--hint); cursor: default; }
+.entry { -webkit-touch-callout: none; user-select: none; }
 
 /* Add-event form, shown in the same place as the side panel */
 .add-form { z-index: 4; }
