@@ -1,4 +1,5 @@
 import { eventsResponse } from "./api.ts";
+import { handleAdminCommand } from "./admin.ts";
 import { processMessage } from "./ingest.ts";
 import { refreshDueEvents, markActive } from "./refresh.ts";
 import { retryDueUrls } from "./retry.ts";
@@ -23,6 +24,16 @@ async function handleWebhook(request: Request, env: Env, ctx: ExecutionContext):
   const msg = update.edited_message ?? update.message;
   // Only the configured group is processed. Anything else is acknowledged and ignored.
   if (!msg || String(msg.chat.id) !== env.GROUP_CHAT_ID) return new Response("ignored");
+
+  // Commands (messages starting with "/") are handled by the admin code, never parsed as links.
+  if (msg.text?.trimStart().startsWith("/")) {
+    if (!edited) {
+      ctx.waitUntil(
+        handleAdminCommand(env, msg).catch((err) => console.error("admin command failed", err)),
+      );
+    }
+    return new Response("ok");
+  }
 
   // Respond right away; the pipeline runs after the response is sent.
   ctx.waitUntil(

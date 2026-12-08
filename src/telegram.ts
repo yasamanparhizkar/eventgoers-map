@@ -11,6 +11,7 @@ export interface TgMessage {
   message_id: number;
   date: number; // unix seconds
   chat: { id: number };
+  from?: { id: number; is_bot?: boolean };
   text?: string;
   caption?: string;
   entities?: TgEntity[];
@@ -77,4 +78,27 @@ export async function isGroupMember(env: Env, userId: number): Promise<boolean> 
     // Telegram rejects unknown users; treat that as not a member.
     return false;
   }
+}
+
+// True when the user is the group owner or an administrator.
+export async function isGroupAdmin(env: Env, userId: number): Promise<boolean> {
+  try {
+    const member = await callTelegram<{ status: string }>(env, "getChatMember", {
+      chat_id: env.GROUP_CHAT_ID,
+      user_id: userId,
+    });
+    return member.status === "creator" || member.status === "administrator";
+  } catch {
+    return false;
+  }
+}
+
+// Replies in the group, to the message that was sent.
+export async function replyInGroup(env: Env, replyTo: number, text: string): Promise<void> {
+  await callTelegram(env, "sendMessage", {
+    chat_id: env.GROUP_CHAT_ID,
+    text,
+    reply_to_message_id: replyTo,
+    allow_sending_without_reply: true,
+  });
 }
