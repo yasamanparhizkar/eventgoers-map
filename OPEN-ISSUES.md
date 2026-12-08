@@ -5,7 +5,6 @@ Status as of 2026-12-07. This lists only items that you have not confirmed as so
 ## Deployment and data
 
 - **Branch not merged or pushed.** All work since commit `44dbb0c` lives on `debug/fetch-status-logging` (local only). Needs review, a merge into `main`, and a push. Pushing may trigger a Cloudflare build if a Workers Builds connection is active. Check first.
-- **Not deployed.** Everything from the retry queue onward (labels, undated and multi-date events, online-by-default, owner notices, manual entry form) needs `npx wrangler deploy`.
 - **Remote D1 migrations not applied.** `0002_retry_queue.sql` (retry columns and `pending_messages`) and `0003_submissions.sql` (`submitted_at`, `submissions`) must run with `npx wrangler d1 migrations apply eventgoers-db --remote` before the new code runs. Order matters: migrate, then deploy.
 - **Secrets not fully confirmed.** `wrangler secret list` showed BOT_TOKEN, GROUP_CHAT_ID, NOMINATIM_CONTACT, and REPORT_HASH_SALT. WEBHOOK_SECRET was cut off in the output, so it has not been confirmed as set.
 - **Owner must send `/start` to the bot.** Capacity warnings and the new "location could not be placed" notice both need this. Delivery has not been confirmed.
