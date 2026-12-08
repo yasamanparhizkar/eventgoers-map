@@ -66,15 +66,22 @@ export async function notifyOwner(env: Env, text: string): Promise<void> {
   await callTelegram(env, "sendMessage", { chat_id: owner.user.id, text });
 }
 
-// True when the user is in the group: owner, admin, member, or restricted but still in the group.
+// Telegram's membership status for a user in the group, e.g. "member", "left", "kicked".
 // Throws when Telegram cannot answer, so a failed lookup is never mistaken for "not a member".
-export async function isGroupMember(env: Env, userId: number): Promise<boolean> {
+export async function groupStatus(env: Env, userId: number): Promise<{ status: string; isMember: boolean }> {
   const member = await callTelegram<{ status: string; is_member?: boolean }>(env, "getChatMember", {
     chat_id: env.GROUP_CHAT_ID,
     user_id: userId,
   });
-  if (["creator", "administrator", "member"].includes(member.status)) return true;
-  return member.status === "restricted" && member.is_member === true;
+  const isMember =
+    ["creator", "administrator", "member"].includes(member.status) ||
+    (member.status === "restricted" && member.is_member === true);
+  return { status: member.status, isMember };
+}
+
+// True when the user is in the group: owner, admin, member, or restricted but still in the group.
+export async function isGroupMember(env: Env, userId: number): Promise<boolean> {
+  return (await groupStatus(env, userId)).isMember;
 }
 
 // True when the user is the group owner or an administrator.

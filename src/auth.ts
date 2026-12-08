@@ -1,4 +1,4 @@
-import { isGroupMember } from "./telegram.ts";
+import { groupStatus } from "./telegram.ts";
 import type { Env } from "./types.ts";
 import { safeEqual, sha256Hex } from "./util.ts";
 
@@ -49,15 +49,19 @@ export async function authorizeMember(request: Request, env: Env, now: number): 
   const initData = (request.headers.get("authorization") ?? "").replace(/^tma /, "");
   const userId = await verifyInitData(initData, env.BOT_TOKEN, now);
   if (userId === null) return { ok: false, status: 401, error: "unauthorized" };
-  let member: boolean;
+  let membership: { status: string; isMember: boolean };
   try {
-    member = await isGroupMember(env, userId);
+    membership = await groupStatus(env, userId);
   } catch (err) {
     // Telegram could not answer. Logged, so the cause shows in `wrangler tail`.
     console.error("membership check failed", err);
     return { ok: false, status: 503, error: "membership_check_failed" };
   }
-  if (!member) return { ok: false, status: 403, error: "not_a_member" };
+  if (!membership.isMember) {
+    // Logs Telegram's status only (never the user id), to see why a member was refused.
+    console.log(`membership refused: telegram status = ${membership.status}`);
+    return { ok: false, status: 403, error: "not_a_member" };
+  }
   const userHash = await sha256Hex(new TextEncoder().encode(`${env.REPORT_HASH_SALT}:${userId}`));
   return { ok: true, userHash };
 }
