@@ -1,4 +1,6 @@
-import { safeEqual } from "./util.ts";
+import { isGroupMember } from "./telegram.ts";
+import type { Env } from "./types.ts";
+import { safeEqual, sha256Hex } from "./util.ts";
 
 // Mini App identity: Telegram signs the initData string with the bot token.
 // https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
@@ -37,4 +39,17 @@ export async function verifyInitData(initData: string, botToken: string, now: nu
   } catch {
     return null;
   }
+}
+
+// Checks a Mini App request: a genuine, recent identity from a current group member.
+// Returns a salted hash of the user id (never the raw id) for duplicate and rate checks.
+export type MemberAuth = { ok: true; userHash: string } | { ok: false; status: 401 | 403; error: string };
+
+export async function authorizeMember(request: Request, env: Env, now: number): Promise<MemberAuth> {
+  const initData = (request.headers.get("authorization") ?? "").replace(/^tma /, "");
+  const userId = await verifyInitData(initData, env.BOT_TOKEN, now);
+  if (userId === null) return { ok: false, status: 401, error: "unauthorized" };
+  if (!(await isGroupMember(env, userId))) return { ok: false, status: 403, error: "not_a_member" };
+  const userHash = await sha256Hex(new TextEncoder().encode(`${env.REPORT_HASH_SALT}:${userId}`));
+  return { ok: true, userHash };
 }

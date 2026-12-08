@@ -1,9 +1,7 @@
-import { verifyInitData } from "./auth.ts";
+import { authorizeMember } from "./auth.ts";
 import { geocode } from "./geocode.ts";
 import { parseDate } from "./parse.ts";
-import { isGroupMember } from "./telegram.ts";
 import type { Env } from "./types.ts";
-import { sha256Hex } from "./util.ts";
 
 // Manually added events (Mini App form), for when automatic parsing fails.
 // Submissions per user per hour, so one member can't flood the geocoder.
@@ -51,17 +49,14 @@ export function validateManual(input: Record<string, unknown>, tz: string, now: 
 // POST /api/events/manual with body {title, location, online, start, end} and
 // header "Authorization: tma <initData>". Only group members can add events.
 export async function handleManualEvent(request: Request, env: Env, now: number): Promise<Response> {
-  const initData = (request.headers.get("authorization") ?? "").replace(/^tma /, "");
-  const userId = await verifyInitData(initData, env.BOT_TOKEN, now);
-  if (userId === null) return json({ error: "unauthorized" }, 401);
-  if (!(await isGroupMember(env, userId))) return json({ error: "not_a_member" }, 403);
+  const auth = await authorizeMember(request, env, now);
+  if (!auth.ok) return json({ error: auth.error }, auth.status);
 
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const check = validateManual(body ?? {}, env.DEFAULT_TIMEZONE, now);
   if (!check.ok) return json({ error: "invalid", message: check.message }, 400);
 
-  const userHash = await sha256Hex(new TextEncoder().encode(`${env.REPORT_HASH_SALT}:${userId}`));
-  if (!(await allowSubmission(env, userHash, now))) {
+  if (!(await allowSubmission(env, auth.userHash, now))) {
     return json({ error: "rate_limited", message: "You've added many events this hour. Try again later." }, 429);
   }
 

@@ -4,6 +4,7 @@ import { processMessage } from "./ingest.ts";
 import { refreshDueEvents, markActive } from "./refresh.ts";
 import { retryDueUrls } from "./retry.ts";
 import { handleManualEvent } from "./manual-event.ts";
+import { handleReport } from "./report.ts";
 import { TILES_PATH, tilesResponse } from "./tiles.ts";
 import { extractUrls, type TgUpdate } from "./telegram.ts";
 import type { Env } from "./types.ts";
@@ -50,6 +51,10 @@ export default {
     }
     if (request.method === "GET" && url.pathname === "/api/events") {
       return eventsResponse(request, env, nowSec());
+    }
+    const report = /^\/api\/events\/(\d+)\/report$/.exec(url.pathname);
+    if (request.method === "POST" && report) {
+      return handleReport(request, env, Number(report[1]), nowSec());
     }
     if (request.method === "POST" && url.pathname === "/api/events/manual") {
       return handleManualEvent(request, env, nowSec());
