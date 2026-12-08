@@ -5,3 +5,6 @@
 * Never write your own name in the commits as contributor. Pretend all the work is being done by the human user.
 
 * Test frequently. Test your code after every meaningful amount of change is made to qualify for a test.
+
+* While developing, add sufficient log lines to check that everything is running as expected when the user tests the code.
+
