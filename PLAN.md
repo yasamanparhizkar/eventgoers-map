@@ -365,13 +365,13 @@ Traffic reasoning: 5,000 map views/day is ~3.5 requests/minute on average. With 
 - Polling at 25 s.
 - Support button linking to the external tip page (section 6.1).
 
-**Milestone 3 — Reliability**
-- Expiry cron and registration-status refresh.
-- Parsing fallbacks (`<time>`, text).
-- Edited-message handling.
-- Retries, timeouts, and status tracking.
-- Admin commands (`/hide`, `/unhide`, `/reprocess`, `/fix`, `/reports`), authorized with `getChatMember`.
-- Issue report endpoint and long-press UI.
+**Milestone 3 — Reliability** (built, except where noted)
+- Expiry cron and registration-status refresh. Built: the cron re-checks upcoming group events (hourly within 7 days of start, daily otherwise) and keeps `is_active` current.
+- Parsing fallbacks (`<time>`, visible text). **Not built:** waiting for a decision on how far to go without an LLM.
+- Edited-message handling. Built.
+- Retries, timeouts, and status tracking. Built (rate-limit queue with backoff).
+- Admin commands (`/hide`, `/unhide`, `/reprocess`, `/fix`, `/reports`), authorized with `getChatMember`. Built. `/fix` changes `title`, `registration_status`, or `location` only.
+- Issue report endpoint and long-press UI. Built. One report per user per event; the report hides nothing.
 
 **Milestone 4 — Polish**
 - Clustering at low zoom, filters (date, free/paid if detectable, hide grey events).
